@@ -8,6 +8,7 @@ from functools import wraps
 from pathlib import Path
 from urllib.parse import quote
 
+from .. import host
 from ..api import ServerError
 from ..banks import shared_dir, warn_once
 from . import PinError
@@ -46,11 +47,9 @@ class Holographic:
 
 
 def server() -> Holographic | None:
-    from plugins.memory import import_provider_module
-
     try:
-        provider = import_provider_module(PLUGIN).HolographicMemoryProvider()
-        return Holographic(import_provider_module(PLUGIN, "store").MemoryStore, provider._hrr_dim)
+        provider = host.provider_module(PLUGIN).HolographicMemoryProvider()
+        return Holographic(host.provider_module(PLUGIN, "store").MemoryStore, provider._hrr_dim)
     except (ImportError, AttributeError):
         warn_once("this profile has no usable holographic plugin; card records are not saved")
         return None
@@ -59,12 +58,10 @@ def server() -> Holographic | None:
 def pin(space: str) -> None:
     """The plugin has no setting for one process, so its provider gets the file when it starts."""
     global _pinned_space
-    from plugins.memory import import_provider_module
-
     if scope_note := _scope_note():
         raise PinError(scope_note)
     try:
-        provider = import_provider_module(PLUGIN).HolographicMemoryProvider
+        provider = host.provider_module(PLUGIN).HolographicMemoryProvider
         original = provider.initialize
         provider()._config  # noqa: B018 - raises when this version keeps its settings elsewhere
     except (ImportError, AttributeError):
@@ -94,9 +91,7 @@ def name_problem(space: str) -> str | None:
 
 def profile_config() -> dict:
     """The plugin's section in the active profile's config.yaml."""
-    from hermes_cli.config import cfg_get, load_config_readonly
-
-    config = cfg_get(load_config_readonly(), "plugins", "hermes-memory-store", default=None)
+    config = (host.config().get("plugins") or {}).get("hermes-memory-store")
     return config if isinstance(config, dict) else {}
 
 

@@ -7,6 +7,7 @@ import re
 from dataclasses import dataclass
 from urllib.parse import quote
 
+from .. import host
 from ..api import Api, ServerError, secret
 from ..banks import pin_env, warn_once
 
@@ -80,12 +81,10 @@ def name_problem(space: str) -> str | None:
 
 def profile_config() -> dict:
     """The active profile's supermemory.json, then the config panel's file on top, as the plugin merges them."""
-    from hermes_constants import get_hermes_home
-
     config = {}
     for name in ("supermemory.json", "supermemory/config.json"):
         try:
-            found = json.loads((get_hermes_home() / name).read_text(encoding="utf-8-sig"))
+            found = json.loads((host.home() / name).read_text(encoding="utf-8-sig"))
         except (OSError, ValueError):
             continue
         if isinstance(found, dict):
@@ -97,11 +96,9 @@ def profile_config() -> dict:
 
 def session_space() -> str:
     """By the plugin's own order. The plugin respells characters that a namespace cannot have."""
-    from hermes_cli.profiles import get_active_profile_name
-
     configured = str(profile_config().get("namespace") or "")
     names = (secret(NAMESPACE_ENV), secret(OLD_NAMESPACE_ENV), configured)
-    return next((name.strip() for name in names if name.strip()), NAMESPACE).replace("{identity}", get_active_profile_name())
+    return next((name.strip() for name in names if name.strip()), NAMESPACE).replace("{identity}", host.active_profile())
 
 
 def notes() -> list[str]:

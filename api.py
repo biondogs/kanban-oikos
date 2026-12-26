@@ -9,6 +9,8 @@ import urllib.error
 import urllib.request
 from dataclasses import dataclass, field
 
+from . import host
+
 TIMEOUT = 5.0
 
 
@@ -62,9 +64,4 @@ def _read(response, deadline: float) -> bytes:
 
 def secret(name: str) -> str:
     """An environment setting of the active profile, "" when it has none."""
-    from agent.secret_scope import UnscopedSecretError, get_secret
-
-    try:
-        return get_secret(name) or ""
-    except UnscopedSecretError:
-        return ""
+    return host.secret(name) or ""

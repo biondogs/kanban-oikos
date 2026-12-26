@@ -1,6 +1,6 @@
 name: kanban-oikos
-version: 0.3.0
-requires_hermes: ">=1.0.7"
+version: 0.4.0
+requires_hermes: ">=1.1.1"
 description: Each kanban board's workers use the board's own memory (Hindsight or another memory system), and every finished or blocked card is saved to it
 optional_env:
   - HINDSIGHT_API_KEY
@@ -22,10 +22,11 @@ optional_env:
   - SUPERMEMORY_CONTAINER_TAG
   - SUPERMEMORY_NAMESPACE
 provides_tools:
+  - kanban_board_skill
   - kanban_memory_bank
   - kanban_suggest_guidance
 provides_hooks:
+  - kanban_task_blocked
+  - kanban_task_completed
   - on_session_start
   - pre_llm_call
-  - kanban_task_completed
-  - kanban_task_blocked

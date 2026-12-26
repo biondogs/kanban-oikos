@@ -13,7 +13,7 @@ another of [these systems](#memory-systems).
 
 Chats and scheduled jobs are not affected, and no transcripts are saved.
 
-Tested on Hermes 1.0.7 and 1.1.1. Installation: [`INSTALL.md`](INSTALL.md).
+Built on Hermes' Python plugin SDK, so it needs Hermes 1.1 or later; tested on 1.1.1. Installation: [`INSTALL.md`](INSTALL.md).
 
 ## Know this first
 
@@ -66,8 +66,9 @@ of the board's system.
   banks are there too. In a worker process it sets the variable that chooses the bank, such as `HINDSIGHT_BANK_ID`.
 - **Instructions:** a board's rules and always-on skills go into the requests of the workers of that board.
 - **Nothing else:** no shell commands, background processes, dependencies or self-updates.
-- **Internal Hermes modules:** it reads boards and profiles through Hermes modules that are not public API, because the
-  Python SDK has no equivalent yet. A Hermes release can break it.
+- **Internal Hermes modules:** the SDK has no access to kanban boards, to other profiles' settings or to another plugin's
+  module. Everything this plugin needs from there goes through [`host.py`](host.py), the exact list of what a Hermes release
+  can break.
 
 ## Commands
 
@@ -109,7 +110,8 @@ hermes kanban-oikos approve <id> [--replace] | reject <id>
 ```
 
 - **Rules** are part of the instructions of every worker of the board, up to 3,700 characters.
-- **Skills** are offered to the board's workers as `kanban-oikos:<skill>`, and an agent reads one when it is useful. A skill
+- **Skills** are listed in the instructions of the board's workers, and an agent reads one with the tool
+  `kanban_board_skill` when it is useful. A skill
   that is always on is given to every worker in full. All always-on skills of a board together may have 9,000 characters.
 - **Suggestions:** a worker can suggest a rule or a skill with the tool `kanban_suggest_guidance`. It changes nothing until
   you approve it. At most 20 can wait per board.
@@ -165,7 +167,7 @@ HINDSIGHT_URL=http://host:8888 HINDSIGHT_KEY_FILE=~/hindsight.key \
   bash test/e2e/run.sh qc   # the same test against a real Hindsight server
 ```
 
-- By default it tests Hermes 1.1.1 and 1.0.7. `HERMES`, `MODES` and `JOBS` narrow a run; `run.sh help` lists everything.
+- It tests Hermes 1.1.1. `MODES` and `JOBS` narrow a run; `run.sh help` lists everything.
 - The end-to-end test dispatches real workers with a stub model. It runs four agents (normal settings, `auto_retain: false`,
   a read-only reviewer, and one with another memory provider) on two mapped boards and one unmapped board, with
   `gateway.multiplex_profiles` true and false. Hermes 1.1.1 rewrites `false` to `true`, so a third mode gives each profile

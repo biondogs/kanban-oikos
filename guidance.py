@@ -19,16 +19,23 @@ import shutil
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Annotated
 from urllib.parse import quote, unquote
 
+from hermes_sdk import HookContext, Plugin, ToolError, turn
+from hermes_sdk.hooks import AddContext, TurnInput
+from pydantic import Field
+
+from . import host
 from .banks import shared_dir, write_json, write_text
 
 logger = logging.getLogger(__name__)
 
-# Hermes 1.0.7 refuses a prompt section above 4,000 characters, and shortens hook text above 10,000.
+# All plugins' prompt sections of a session share one limit of at least 8,000 characters.
 MAX_RULES = 3_700
 MAX_ALWAYS = 9_000
 MAX_SKILL = 50_000
+MAX_DESCRIPTION = 200
 SKILL_NAME = re.compile(r"[A-Za-z0-9_-]{1,64}")
 
 
@@ -56,11 +63,9 @@ def read_text(path: Path) -> str:
 
 
 def parse_skill(name: str, path: Path, text: str) -> Skill:
-    from agent.skill_utils import parse_frontmatter
-
     if not SKILL_NAME.fullmatch(name):
         raise GuidanceError(f"skill name {name!r} may hold only letters, digits, - and _")
-    frontmatter, _ = parse_frontmatter(text)
+    frontmatter = host.front_matter(text)
     if not str(frontmatter.get("description") or "").strip():
         raise GuidanceError(f"skill {name!r} has no front matter with a description")
     if len(text) > MAX_SKILL:
@@ -188,36 +193,61 @@ def in_worker() -> bool:
     return bool(os.environ.get("HERMES_KANBAN_TASK"))
 
 
-def register(ctx) -> None:
-    """Give this worker its board's guidance. Nothing here may stop the worker."""
-    context = _give(ctx, Guidance(os.environ.get("HERMES_KANBAN_BOARD", ""))) if in_worker() else ""
+@dataclass(frozen=True)
+class Given:
+    """What this worker's requests carry: its board's rules and list of skills, and the skills in full."""
 
-    def add_context(**fields):
-        # Hermes adds this to the request only, not to the conversation, so every turn needs it.
-        return {"context": context} if context else None
-
-    ctx.register_hook("pre_llm_call", add_context)
+    instructions: str = ""
+    every_turn: str = ""
+    board: str = ""
 
 
-def _give(ctx, guidance: Guidance) -> str:
-    """Register the rules and skills; the text of the always-on skills."""
-    board = guidance.board
+given = Given()
+group = Plugin()
+
+
+def load() -> None:
+    """Read the guidance of this worker's board. Nothing here may stop the worker."""
+    global given
+    given = _give(Guidance(os.environ.get("HERMES_KANBAN_BOARD", ""))) if in_worker() else Given()
+
+
+@group.on(turn.before_start)
+def add_skills(ctx: HookContext, event: TurnInput) -> AddContext | None:
+    """Hermes adds this to the request only, not to the conversation, so every turn needs it."""
+    return AddContext(given.every_turn) if given.every_turn else None
+
+
+@group.tool(available=in_worker, toolset="kanban_oikos")
+def kanban_board_skill(name: Annotated[str, Field(description="The skill's name, as your instructions list it.")]):
+    """Read a skill of the kanban board you are working on. Your instructions list the board's skills."""
+    if not in_worker():
+        return ToolError("only an agent that works a kanban card has a board with skills")
+    try:
+        skill = Guidance(given.board).skill(name)
+    except GuidanceError as exc:
+        return ToolError(str(exc))
+    return {"name": skill.name, "content": skill.text, "folder": str(skill.path.parent)}
+
+
+group.system_prompt_section("kanban-oikos.rules", lambda session: given.instructions)
+
+
+def _give(guidance: Guidance) -> Given:
+    board, parts, full = guidance.board, [], []
     try:
         if rules := guidance.rules():
             if len(rules) > MAX_RULES:
                 _warn(board, f"the rules have more than {MAX_RULES} characters and were cut")
                 rules = f"{rules[:MAX_RULES]}\n[cut; all rules: {guidance.rules_path}]"
-            ctx.register_system_prompt_section(
-                "kanban-oikos.rules", f"Rules of the kanban board {board!r}. Follow them while you work its cards.\n\n{rules}")
-    except (GuidanceError, ValueError) as exc:
+            parts.append(f"Rules of the kanban board {board!r}. Follow them while you work its cards.\n\n{rules}")
+    except GuidanceError as exc:
         _warn(board, exc)
     skills, problems = guidance.skills()
-    for skill in skills:
-        try:
-            ctx.register_skill(skill.name, skill.path, skill.description, skill.frontmatter)
-        except (OSError, ValueError) as exc:
-            problems.append(f"skill {skill.name!r}: {exc}")
-    full = []
+    if skills:
+        lines = "\n".join(f"- {s.name}: {s.description[:MAX_DESCRIPTION]}" for s in skills)
+        parts.append(f"Skills of the kanban board {board!r}. When one fits the card, read it first with the tool "
+                     f"{kanban_board_skill.__name__}.\n\n{lines}")
     try:
         full, more = guidance.in_full()
         problems += more
@@ -225,8 +255,9 @@ def _give(ctx, guidance: Guidance) -> str:
         problems.append(str(exc))
     for problem in problems:
         _warn(board, problem)
-    return "\n\n".join(f"Skill {s.name!r} of the kanban board {board!r}. Follow it while you work its cards.\n\n{s.text.strip()}"
-                       for s in full)
+    return Given("\n\n".join(parts), "\n\n".join(
+        f"Skill {s.name!r} of the kanban board {board!r}. Follow it while you work its cards.\n\n{s.text.strip()}"
+        for s in full), board)
 
 
 def _warn(board: str, problem: object) -> None:

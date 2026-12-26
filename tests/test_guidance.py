@@ -1,11 +1,12 @@
-import json
 import os
+import re
 import unittest
 
 from support import LOGGER, HermesCase
 from test_commands import CommandCase
 
 TOOL = "kanban_suggest_guidance"
+SKILL_TOOL = "kanban_board_skill"
 
 
 def skill(name, description="How to deploy.", body="Use the blue lane."):
@@ -24,15 +25,18 @@ class GuidanceCase(HermesCase):
         return self.register()
 
     def first_turn(self, ctx):
-        answer = ctx.hooks["pre_llm_call"](session_id="s", is_first_turn=True, user_message="work kanban task t_1")
-        return (answer or {}).get("context", "")
+        return (ctx.fire("pre_llm_call") or {}).get("context", "")
+
+    def offered(self, ctx):
+        """The skills that the worker's instructions list."""
+        return re.findall(r"^- ([\w-]+): ", ctx.instructions(), re.MULTILINE)
 
 
 class RulesTests(GuidanceCase):
     def test_worker_gets_the_rules_of_its_board_only(self):
         self.board_file("ops", "rules.md", "Never restart pump 7.")
         self.board_file("free", "rules.md", "Ask Ana first.")
-        [text] = self.worker("ops").sections.values()
+        text = self.worker("ops").instructions()
         self.assertIn("Never restart pump 7.", text)
         self.assertIn("'ops'", text)
         self.assertNotIn("Ana", text)
@@ -41,14 +45,14 @@ class RulesTests(GuidanceCase):
         self.board_file("ops", "rules.md", "Never restart pump 7.")
         self.board_file("empty", "rules.md", " \n")
         os.environ["HERMES_KANBAN_BOARD"] = "ops"
-        self.assertEqual(self.register().sections, {})
-        self.assertEqual(self.worker("free").sections, {})
-        self.assertEqual(self.worker("empty").sections, {})
+        self.assertEqual(self.register().instructions(), "")
+        self.assertEqual(self.worker("free").instructions(), "")
+        self.assertEqual(self.worker("empty").instructions(), "")
 
     def test_rules_edited_by_hand_beyond_the_limit_are_cut_with_a_warning(self):
         path = self.board_file("ops", "rules.md", "First rule.\n" + "x" * 9_000)
         with self.assertLogs(LOGGER, "WARNING") as logs:
-            [text] = self.worker("ops").sections.values()
+            text = self.worker("ops").instructions()
         self.assertEqual(len(logs.records), 1)
         self.assertIn("First rule.", text)
         self.assertIn(str(path), text)
@@ -58,8 +62,8 @@ class RulesTests(GuidanceCase):
         self.board_file("ops", "skills/deploy/SKILL.md", skill("deploy"))
         with self.assertLogs(LOGGER, "WARNING"):
             ctx = self.worker("ops")
-        self.assertEqual(ctx.sections, {})
-        self.assertEqual(list(ctx.skills), ["deploy"])
+        self.assertNotIn("Rules", ctx.instructions())
+        self.assertEqual(self.offered(ctx), ["deploy"])
 
 
 class SkillTests(GuidanceCase):
@@ -67,9 +71,13 @@ class SkillTests(GuidanceCase):
         path = self.board_file("ops", "skills/deploy/SKILL.md", skill("deploy"))
         self.board_file("free", "skills/greet/SKILL.md", skill("greet"))
         ctx = self.worker("ops")
-        self.assertEqual(list(ctx.skills), ["deploy"])
-        self.assertEqual(ctx.skills["deploy"][:2], (path, "How to deploy."))
-        self.assertEqual(ctx.skills["deploy"][2]["name"], "deploy")
+        self.assertEqual(self.offered(ctx), ["deploy"])
+        self.assertIn("- deploy: How to deploy.", ctx.instructions())
+        self.assertIn(SKILL_TOOL, ctx.instructions())
+        self.assertEqual(ctx.tool(SKILL_TOOL, name="deploy"),
+                         {"name": "deploy", "content": path.read_text(), "folder": str(path.parent)})
+        for name in ("greet", "../../free/skills/greet"):
+            self.assertIn("error", ctx.tool(SKILL_TOOL, name=name))
         self.assertEqual(self.first_turn(ctx), "")
 
     def test_nothing_outside_a_worker(self):
@@ -77,14 +85,16 @@ class SkillTests(GuidanceCase):
         self.board_file("ops", "skills.json", '{"always": ["deploy"]}')
         os.environ["HERMES_KANBAN_BOARD"] = "ops"
         ctx = self.register()
-        self.assertEqual((ctx.skills, self.first_turn(ctx)), ({}, ""))
+        self.assertEqual((ctx.instructions(), self.first_turn(ctx)), ("", ""))
+        self.assertFalse(ctx.is_tool_available(SKILL_TOOL))
+        self.assertIn("error", ctx.tool(SKILL_TOOL, name="deploy"))
 
     def test_always_on_skill_is_in_every_turn_in_full(self):
         self.board_file("ops", "skills/deploy/SKILL.md", skill("deploy"))
         self.board_file("ops", "skills/greet/SKILL.md", skill("greet", body="Say hello."))
         self.board_file("ops", "skills.json", '{"always": ["deploy"]}')
         ctx = self.worker("ops")
-        self.assertEqual(sorted(ctx.skills), ["deploy", "greet"])
+        self.assertEqual(self.offered(ctx), ["deploy", "greet"])
         for _ in range(2):
             self.assertIn("Use the blue lane.", self.first_turn(ctx))
             self.assertNotIn("Say hello.", self.first_turn(ctx))
@@ -97,7 +107,7 @@ class SkillTests(GuidanceCase):
         (self.shared / "boards/ops/skills/empty").mkdir()
         with self.assertLogs(LOGGER, "WARNING") as logs:
             ctx = self.worker("ops")
-        self.assertEqual(list(ctx.skills), ["good"])
+        self.assertEqual(self.offered(ctx), ["good"])
         self.assertEqual(len(logs.records), 4)
 
     def test_always_on_skills_beyond_the_limit_are_offered_only(self):
@@ -109,13 +119,13 @@ class SkillTests(GuidanceCase):
         text = self.first_turn(ctx)
         self.assertIn("short", text)
         self.assertNotIn("yyy", text)
-        self.assertEqual(sorted(ctx.skills), ["a", "b"])
+        self.assertEqual(self.offered(ctx), ["a", "b"])
 
 
 class SuggestionTests(CommandCase, GuidanceCase):
     def suggest(self, **params):
         os.environ.update(HERMES_KANBAN_TASK="t_1", HERMES_KANBAN_BOARD="ops")
-        answer = json.loads(self.ctx.tools[TOOL](params))
+        answer = self.ctx.tool(TOOL, **params)
         del os.environ["HERMES_KANBAN_TASK"], os.environ["HERMES_KANBAN_BOARD"]
         return answer
 
@@ -127,12 +137,11 @@ class SuggestionTests(CommandCase, GuidanceCase):
         return sorted(p.stem for p in self.shared.glob("boards/*/suggestions/*.json"))
 
     def test_tool_is_offered_to_workers_only(self):
-        offered = self.ctx.offered_when[TOOL]
-        self.assertFalse(offered())
+        self.assertFalse(self.ctx.is_tool_available(TOOL))
         os.environ["HERMES_KANBAN_TASK"] = "t_1"
-        self.assertTrue(offered())
+        self.assertTrue(self.ctx.is_tool_available(TOOL))
         del os.environ["HERMES_KANBAN_TASK"]
-        self.assertIn("error", json.loads(self.ctx.tools[TOOL]({"kind": "rule", "text": "x"})))
+        self.assertIn("error", self.ctx.tool(TOOL, kind="rule", text="x"))
         self.assertEqual(self.waiting(), [])
 
     def test_suggested_rule_counts_only_after_approval(self):

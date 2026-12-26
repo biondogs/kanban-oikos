@@ -46,7 +46,7 @@ def check_board(target, board, ids):
                   f"{where}: the rules of {other} are {'in' if other == board else 'not in'} every request")
         for other, skills in SKILLS.items():
             for name, (body, always) in skills.items():
-                check(all((f"kanban-oikos:{name}" in text) == (other == board) for text, _ in sent),
+                check(all((f"- {name}: About {name}." in text) == (other == board) for text, _ in sent),
                       f"{where}: the skill {name} is {'offered' if other == board else 'not offered'}")
                 check(all((body in text) == (other == board and always) for text, _ in sent),
                       f"{where}: the text of the skill {name} is {'in' if other == board and always else 'not in'} every request")
@@ -56,7 +56,7 @@ def check_board(target, board, ids):
 def check_chats(target, first_prompt):
     """What was sent for ordinary chats since *first_prompt* holds no guidance."""
     sent = target.server.prompts[first_prompt:]
-    texts = [*RULES.values(), *(body for skills in SKILLS.values() for body, _ in skills.values()), "kanban-oikos:"]
+    texts = [*RULES.values(), *(body for skills in SKILLS.values() for body, _ in skills.values()), "of the kanban board"]
     check(sent and not any(t in text for text, _ in sent for t in texts), "chats: no board's rules or skills")
     check(sent and not any(TOOL in tools for _, tools in sent), "chats: guidance cannot be suggested")
 
@@ -72,7 +72,7 @@ def work_a_card(board, title, *calls):
 
 def suggestions(target):
     server = target.server
-    card = work_a_card("alpha", "card that teaches something", ("skill_view", {"name": "kanban-oikos:deploy"}),
+    card = work_a_card("alpha", "card that teaches something", ("tool_call", {"calls": [{"name": "kanban_board_skill", "arguments": {"name": "deploy"}}]}),
                        ("tool_call", {"calls": [{"name": TOOL, "arguments": {
                            "kind": "rule", "text": NEW_RULE, "reason": "It was stuck."}}]}))
     last = prompts_for(server, card)[-1][0]

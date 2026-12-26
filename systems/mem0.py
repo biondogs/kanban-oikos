@@ -7,8 +7,9 @@ import os
 from dataclasses import dataclass
 from urllib.parse import quote, urlencode
 
+from .. import host
 from ..api import Api, ServerError, secret
-from ..banks import PINNED_ENV, pin_env, warn_once
+from ..banks import PINNED_ENV, pin_env, read_object, warn_once
 from . import PinError
 
 USER_ENV = "MEM0_USER_ID"
@@ -70,10 +71,8 @@ def server() -> Mem0 | None:
 
 def pin(user: str) -> None:
     """A user id in mem0.json, where the setup wizard always writes one, beats the variable; so replace it as it is read."""
-    from plugins.memory import import_provider_module
-
     try:
-        module = import_provider_module("mem0")
+        module = host.provider_module("mem0")
         load = module._load_config
     except (ImportError, AttributeError) as exc:
         raise PinError(f"the mem0 plugin cannot be pointed at it ({type(exc).__name__})") from None
@@ -93,22 +92,17 @@ def name_problem(user: str) -> str | None:
 
 def profile_config() -> dict:
     """The active profile's settings by the mem0 plugin's own order: mem0.json, then the environment."""
-    from hermes_constants import get_hermes_home
-    from utils import read_json_or_empty
-
     env = {"mode": secret("MEM0_MODE") or "platform", "host": secret("MEM0_HOST"),
            "api_key": secret("MEM0_API_KEY"), "user_id": secret(USER_ENV)}
-    return {**env, **{k: v for k, v in read_json_or_empty(get_hermes_home() / "mem0.json").items() if v not in (None, "")}}
+    return {**env, **{k: v for k, v in read_object(host.home() / "mem0.json").items() if v not in (None, "")}}
 
 
 def session_space() -> str:
     """The space pin() chose, else the profile's own, else the operating-system user that Hermes passes to the plugin."""
-    from gateway.session_worker_reservation import owner_worker_subject
-
     if pinned := json.loads(os.environ.get(PINNED_ENV) or "{}").get(USER_ENV):
         return pinned
     own = profile_config()["user_id"]
-    return own if own and own != PLACEHOLDER else owner_worker_subject()
+    return own if own and own != PLACEHOLDER else host.os_user()
 
 
 def notes() -> list[str]:

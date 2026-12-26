@@ -1,4 +1,3 @@
-import json
 import os
 import unittest
 
@@ -50,8 +49,7 @@ class PluginBehaviorTests(HermesCase):
     def assert_disabled_but_loaded(self):
         ctx = self.register()
         self.assertNotIn("HINDSIGHT_BANK_ID", os.environ)
-        self.assertEqual(len(ctx.hooks), 4)
-        self.assertFalse(json.loads(ctx.tools["kanban_memory_bank"]({}))["enabled"])
+        self.assertFalse(ctx.tool("kanban_memory_bank")["enabled"])
 
     def test_malformed_config_warns_and_registers_without_crash(self):
         (self.shared / "config.json").write_text("{not json")
@@ -69,7 +67,7 @@ class PluginBehaviorTests(HermesCase):
 
     def test_status_reports_enabled_and_default(self):
         self.write_mapping({"a": {"bank": "a"}}, default={"bank": "d"})
-        out = json.loads(self.register().tools["kanban_memory_bank"]({}))
+        out = self.register().tool("kanban_memory_bank")
         self.assertTrue(out["enabled"])
         self.assertEqual(out["default"], {"bank": "d"})
 
@@ -77,7 +75,7 @@ class PluginBehaviorTests(HermesCase):
         self.write_mapping({"a": {"bank": "a"}})
         (self.shared / "receipts" / "a").mkdir(parents=True)
         (self.shared / "receipts" / "a" / "bad.json").write_bytes(b"\xff")
-        self.assertEqual(json.loads(self.register().tools["kanban_memory_bank"]({}))["last_saved"], [])
+        self.assertEqual(self.register().tool("kanban_memory_bank")["last_saved"], [])
 
 
 if __name__ == "__main__":

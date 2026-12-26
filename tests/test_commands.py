@@ -1,6 +1,3 @@
-import argparse
-import contextlib
-import io
 import json
 import os
 import time
@@ -13,13 +10,7 @@ from test_records import RecordCase
 
 class CommandCase(RecordCase):
     def run_cli(self, *argv):
-        _, setup, handler = self.ctx.cli
-        parser = argparse.ArgumentParser()
-        setup(parser)
-        out, err = io.StringIO(), io.StringIO()
-        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-            code = handler(parser.parse_args(argv))
-        return code, out.getvalue() + err.getvalue()
+        return self.ctx.cli(*argv)
 
     def mapping(self):
         return json.loads((self.shared / "config.json").read_text())
@@ -61,7 +52,7 @@ class MappingCommandTests(CommandCase):
         self.assertEqual((shown["boards"], shown["default"]["bank"]), ({}, "fallback"))
 
     def test_add_recall_bank_is_gone(self):
-        with self.assertRaises(SystemExit):
+        with self.assertRaises(KeyError):
             self.run_cli("add-recall-bank", "ops", "x")
 
 
@@ -174,7 +165,7 @@ KEY_OF = {"alice": "alice-private-key", "bob": "bob-private-key"}
 
 class ToolTests(CommandCase):
     def status(self):
-        return json.loads(self.ctx.tools["kanban_memory_bank"]({}))
+        return self.ctx.tool("kanban_memory_bank")
 
     def test_shows_mapping_receipts_and_profile_bank(self):
         self.configure(mode="local_external", api_url=self.server.url, api_key="private", bank_id="mine")

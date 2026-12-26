@@ -2,21 +2,14 @@
 
 ## Requirements
 
-- Hermes 1.0.7 or later (tested on 1.0.7 and 1.1.1), and `git`.
+- Hermes 1.1 or later (tested on 1.1.1), and `git`.
 - A supported memory plugin, set up in each profile that works cards (`hermes memory setup`): Hindsight 2.0.0 in mode `cloud`
   or `local_external`, or one of the other [memory systems](README.md#memory-systems).
 
 ## 1. Install it in every profile that works or closes cards
 
-Each profile has its own plugins, so repeat this per profile (`default`, then each named one):
-
-```bash
-hermes -p <profile> plugins install biondogs/kanban-oikos --enable
-```
-
-Add `--ref <full 40-character commit>` to pin a version.
-
-From a local checkout, use a `file://` address with an absolute path. Hermes installs the committed state:
+Each profile has its own plugins, so repeat this per profile (`default`, then each named one). Use a `file://` address with
+the absolute path of your checkout. Hermes installs the committed state:
 
 ```bash
 hermes -p <profile> plugins install file:///absolute/path/to/kanban-oikos --enable

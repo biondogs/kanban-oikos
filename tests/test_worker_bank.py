@@ -3,7 +3,7 @@ import os
 import unittest
 from unittest import mock
 
-from support import LOGGER, HermesCase, banks
+from support import LOGGER, HermesCase, banks, plugin
 
 
 class WorkerBankTests(HermesCase):
@@ -25,8 +25,8 @@ class WorkerBankTests(HermesCase):
         with self.assertNoLogs(LOGGER, "INFO"):
             ctx = self.register()
         with self.assertLogs(LOGGER, "INFO") as logs:
-            ctx.hooks["on_session_start"](session_id="s1", model="m", platform="cli")
-            ctx.hooks["on_session_start"](session_id="s2", model="m", platform="cli")
+            ctx.fire("on_session_start", session_id="s1", model="m", platform="cli")
+            ctx.fire("on_session_start", session_id="s2", model="m", platform="cli")
         self.assertEqual(len(logs.records), 1)
         self.assertIn("'ops'", logs.output[0])
         self.assertIn("'ops-memory'", logs.output[0])
@@ -37,7 +37,7 @@ class WorkerBankTests(HermesCase):
                 if board:
                     self.worker(board)
                 with self.assertNoLogs(LOGGER, "INFO"):
-                    self.register().hooks["on_session_start"](session_id="s1")
+                    self.register().fire("on_session_start", session_id="s1")
 
     def test_unmapped_board_keeps_the_profile_bank(self):
         self.worker("other")
@@ -76,7 +76,8 @@ class WorkerBankTests(HermesCase):
         self.assertEqual(os.environ["HINDSIGHT_BANK_ID"], "mine")
 
     def test_registered_hooks(self):
-        self.assertEqual(set(self.register().hooks),
+        declared = plugin.plugin.declarations()
+        self.assertEqual(set(declared["provides_hooks"]),
                          {"on_session_start", "pre_llm_call", "kanban_task_completed", "kanban_task_blocked"})
 
 

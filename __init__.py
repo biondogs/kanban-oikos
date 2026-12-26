@@ -2,15 +2,29 @@
 
 from __future__ import annotations
 
-import json
 import logging
 import os
+
+from hermes_sdk import HookContext, Plugin, SetupContext, kanban, session
+from hermes_sdk.hooks import SessionStarted, TaskBlocked, TaskCompleted
 
 from . import cli, guidance, suggestions, systems
 from .banks import drop_inherited_pins, load_mapping, resolve_bank, warn_once
 from .records import last_receipts, on_card_closed
 
 logger = logging.getLogger(__name__)
+
+plugin = Plugin()
+# (board, bank) of this worker until it is logged. A worker's log files are set up after start(), so its session logs it.
+_unlogged: list[tuple[str, str]] = []
+
+
+@plugin.setup
+def start(ctx: SetupContext) -> None:
+    """Hermes calls this in a worker before it creates the memory provider."""
+    chosen = _choose_worker_bank()
+    _unlogged[:] = [chosen] if chosen else []
+    guidance.load()
 
 
 def _choose_worker_bank() -> tuple[str, str] | None:
@@ -40,53 +54,42 @@ def _choose_worker_bank() -> tuple[str, str] | None:
     return (board, bank) if system else None
 
 
-def _log_once(chosen: tuple[str, str] | None):
-    """A worker's log files are set up after register(), so the choice is logged from its session."""
-    pending = [chosen] if chosen else []
-
-    def hook(**fields):
-        if pending:
-            logger.info("kanban-oikos: board %r uses bank %r", *pending.pop())
-
-    return hook
+@plugin.on(session.started)
+def log_choice(ctx: HookContext, event: SessionStarted) -> None:
+    if _unlogged:
+        logger.info("kanban-oikos: board %r uses bank %r", *_unlogged.pop())
 
 
-def _card_hook(outcome: str, text_field: str):
-    def hook(board=None, task_id=None, run_id=None, **fields):
-        try:
-            on_card_closed(board, task_id, outcome, run_id, fields.get(text_field))
-        except Exception as exc:  # the card is already closed; its text may be in the exception
-            logger.warning("kanban-oikos: card %s was not saved (%s)", task_id, type(exc).__name__)
-
-    return hook
+@plugin.on(kanban.task.completed)
+def card_completed(ctx: HookContext, event: TaskCompleted) -> None:
+    _save(event, "completed", event.summary)
 
 
-def _status(params, **kwargs) -> str:
+@plugin.on(kanban.task.blocked)
+def card_blocked(ctx: HookContext, event: TaskBlocked) -> None:
+    _save(event, "blocked", event.reason)
+
+
+def _save(event: TaskCompleted | TaskBlocked, outcome: str, text: str | None) -> None:
+    try:
+        on_card_closed(event.board, event.task_id, outcome, event.run_id, text)
+    except Exception as exc:  # the card is already closed; its text may be in the exception
+        logger.warning("kanban-oikos: card %s was not saved (%s)", event.task_id, type(exc).__name__)
+
+
+@plugin.tool(toolset="kanban_oikos")
+def kanban_memory_bank():
+    """Show the board -> memory-bank mapping, this session's bank and the last cards saved."""
     config, system = load_mapping(), systems.get(systems.provider())
-    return json.dumps({
+    return {
         "enabled": config is not None,
         "default": (config or {}).get("default"),
         "boards": (config or {}).get("boards", {}),
         "session_bank": system.session_space() if system else None,
         "session_notes": system.notes() if system else [],
         "last_saved": last_receipts(5),
-    })
+    }
 
 
-def register(ctx) -> None:
-    ctx.register_hook("on_session_start", _log_once(_choose_worker_bank()))
-    ctx.register_tool(
-        name="kanban_memory_bank",
-        toolset="kanban_oikos",
-        schema={
-            "name": "kanban_memory_bank",
-            "description": "Show the board -> memory-bank mapping, this session's bank and the last cards saved.",
-            "parameters": {"type": "object", "properties": {}},
-        },
-        handler=_status,
-    )
-    guidance.register(ctx)
-    suggestions.register(ctx)
-    ctx.register_hook("kanban_task_completed", _card_hook("completed", "summary"))
-    ctx.register_hook("kanban_task_blocked", _card_hook("blocked", "reason"))
-    ctx.register_cli_command("kanban-oikos", "manage per-board memory banks", cli.setup, cli.handle)
+for part in (guidance.group, suggestions.group, cli.group):
+    plugin.include(part)

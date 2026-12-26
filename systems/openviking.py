@@ -7,6 +7,7 @@ import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from .. import host
 from ..api import Api, ServerError
 from ..banks import pin_env, warn_once
 from . import PinError
@@ -52,9 +53,7 @@ class Connection:
 
 def connection() -> Connection:
     """The environment comes first, then the linked ovcli.conf, then config.yaml."""
-    from hermes_cli.config import load_config
-
-    config = (load_config().get("memory") or {}).get("openviking")
+    config = (host.config().get("memory") or {}).get("openviking")
     config = config if isinstance(config, dict) else {}
     quick_local = config.get("deployment") == "quick_local"
     linked = _ovcli_conf(config, quick_local)
@@ -107,10 +106,8 @@ def session_space() -> str:
 
 
 def notes() -> list[str]:
-    from hermes_cli.config import load_config
-
     found = _fixed_account()
-    if "openviking" in (load_config().get("mcp_servers") or {}):
+    if "openviking" in (host.config().get("mcp_servers") or {}):
         found.append("the tools of mcp_servers.openviking keep using the account in that entry, not the board's space")
     return [*found, "turns queued while the OpenViking server is down are replayed into the space of the next session"]
 
@@ -123,14 +120,11 @@ def name_problem(account: str) -> str | None:
 
 def _fixed_account() -> list[str]:
     """Why OPENVIKING_ACCOUNT in the process would not choose the account of this profile's sessions."""
-    from agent.secret_scope import build_profile_secret_scope
-    from hermes_constants import get_hermes_home
-
     settings, reasons = connection(), []
     if settings.quick_local:
         reasons.append("deployment quick_local always uses the account of its own server")
     # What the plugin itself reads before the process environment.
-    elif ACCOUNT_ENV in build_profile_secret_scope(get_hermes_home()):
+    elif ACCOUNT_ENV in host.env_file_settings():
         reasons.append(f"{ACCOUNT_ENV} in the profile's .env takes precedence over the board's space; "
                        "move it to memory.openviking.account in config.yaml")
     if settings.user_key:
@@ -140,10 +134,8 @@ def _fixed_account() -> list[str]:
 
 def _ovcli_conf(config: dict, quick_local: bool) -> dict:
     """The ovcli.conf this profile is linked to, {} when there is none or it is unreadable."""
-    from hermes_constants import get_hermes_home
-
     if quick_local:
-        path = get_hermes_home() / "openviking" / "ovcli.conf"
+        path = host.home() / "openviking" / "ovcli.conf"
     elif config.get("use_ovcli_config"):
         path = Path(_env("OPENVIKING_CLI_CONFIG_FILE") or config.get("ovcli_config_path") or "~/.openviking/ovcli.conf")
     else:
@@ -157,12 +149,7 @@ def _ovcli_conf(config: dict, quick_local: bool) -> dict:
 
 def _env(name: str) -> str | None:
     """An environment setting of the active profile. Unlike api.secret it tells an empty one from none."""
-    from agent.secret_scope import UnscopedSecretError, get_secret
-
-    try:
-        value = get_secret(name)
-    except UnscopedSecretError:
-        return None
+    value = host.secret(name)
     return None if value is None else value.strip()
 
 

@@ -20,6 +20,8 @@ import tempfile
 import time
 from pathlib import Path
 
+from . import host
+
 logger = logging.getLogger(__name__)
 
 PLUGIN = "kanban-oikos"
@@ -55,14 +57,21 @@ def drop_inherited_pins() -> None:
 
 
 def shared_dir() -> Path:
-    from hermes_cli.kanban_db import kanban_home
-
-    return kanban_home() / "plugin-data" / PLUGIN
+    return host.kanban_home() / "plugin-data" / PLUGIN
 
 
 def _valid_settings(value) -> bool:
     return (isinstance(value, dict) and isinstance(value.get("bank"), str) and bool(value["bank"])
             and isinstance(value.get("system", ""), str))
+
+
+def read_object(path: Path) -> dict:
+    """A JSON object from another plugin's settings, {} when absent or unreadable."""
+    try:
+        found = json.loads(path.read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError):
+        return {}
+    return found if isinstance(found, dict) else {}
 
 
 def read_config(data_dir: Path) -> dict | None:

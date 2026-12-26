@@ -14,16 +14,13 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 from itertools import islice
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import Any
 from urllib.parse import quote
 
-from . import systems
+from . import host, systems
 from .api import ServerError
 from .banks import load_mapping, resolve_bank, shared_dir, write_json
 from .systems import DEFAULT, Server, Space
-
-if TYPE_CHECKING:
-    from hermes_cli.kanban_db import Task
 
 logger = logging.getLogger(__name__)
 
@@ -41,17 +38,15 @@ class Closed:
     """A card as it was finished or blocked."""
 
     board: str
-    task: Task
+    task: Any  # a row of Hermes' kanban database
     outcome: str  # completed | blocked
     run_id: int | None
     text: str | None  # the summary, or the reason it is blocked
 
     def item(self) -> dict:
-        from hermes_cli.kanban_db import redact_review_value
-
         # Redact before cutting: half a token is no longer recognised as one.
         def clean(value, limit=None):
-            return redact_review_value(str(value or "")).strip()[:limit]
+            return host.redact(str(value or "")).strip()[:limit]
 
         task, agent = self.task, clean(self.task.assignee)
         label = "Summary" if self.outcome == "completed" else "Reason"
@@ -112,10 +107,8 @@ def last_receipts(count: int) -> list[dict]:
 
 def _closed(conn, board: str, task) -> tuple[int, Closed] | None:
     """When and how *task* was finished or blocked, None while it is open."""
-    from hermes_cli import kanban_db as kb
-
     if task.status in ("blocked", "triage", "todo"):
-        moves = [e for e in kb.list_events(conn, task.id) if e.kind in (*BLOCK_EVENTS, "unblocked", "claimed", "gave_up")]
+        moves = [e for e in host.events(conn, task.id) if e.kind in (*BLOCK_EVENTS, "unblocked", "claimed", "gave_up")]
         # A card Hermes itself parked after repeated failures has no block of its own.
         if not moves or moves[-1].kind not in BLOCK_EVENTS:
             return None
@@ -126,7 +119,7 @@ def _closed(conn, board: str, task) -> tuple[int, Closed] | None:
         return block.created_at, Closed(board, task, "blocked", block.run_id, (block.payload or {}).get("reason") or "")
     if task.status not in ("done", "archived") or not task.completed_at:
         return None
-    run = kb.latest_run(conn, task.id)
+    run = host.latest_run(conn, task.id)
     if run is None or run.outcome != "completed":
         return task.completed_at, Closed(board, task, "completed", None, task.result or "")
     return task.completed_at, Closed(board, task, "completed", run.id, run.summary or task.result or "")
@@ -138,17 +131,14 @@ def missed_cards(board: str, since: float, until: float, space: Space | None = N
     Each card is read again when its turn comes: sending the ones before it takes time, and another
     process may have closed or saved it since.
     """
-    from hermes_cli.kanban_db import get_task, list_tasks
-    from hermes_cli.kanban_db_connect import connect_closing
-
     def missed(conn, task) -> tuple[int, Closed] | None:
         found = _closed(conn, board, task) if task else None
         return found if found and since <= found[0] <= until and not found[1].has_receipt(space) else None
 
-    with connect_closing(board=board) as conn:
-        found = [m for task in list_tasks(conn, include_archived=True) if (m := missed(conn, task))]
+    with host.open_board(board) as conn:
+        found = [m for task in host.tasks(conn) if (m := missed(conn, task))]
         for _, card in sorted(found, key=lambda pair: pair[0]):
-            if current := missed(conn, get_task(conn, card.task.id)):
+            if current := missed(conn, host.task(conn, card.task.id)):
                 yield current[1]
 
 
@@ -157,16 +147,13 @@ def _find_card(reported: str, task_id: str):
 
     kanban_complete(board=...) in a chat closes the card on that board, but Hermes reports the current one.
     """
-    from hermes_cli.kanban_db import get_task, kanban_db_path, list_boards
-    from hermes_cli.kanban_db_connect import connect_closing
-
     boards = [reported]
     if not pinned_board():
-        boards += [b["slug"] for b in list_boards(include_archived=False) if b["slug"] != reported]
+        boards += [b for b in host.boards() if b != reported]
     for board in boards:
-        if kanban_db_path(board=board).exists():
-            with connect_closing(board=board) as conn:
-                if task := get_task(conn, task_id):
+        if host.board_exists(board):
+            with host.open_board(board) as conn:
+                if task := host.task(conn, task_id):
                     return board, task
     return None
 

@@ -9,7 +9,7 @@ from unittest import mock
 from hermes_cli import kanban_db as kb
 from hermes_cli.kanban_db_boards import create_board
 from hermes_cli.kanban_db_connect import connect_closing
-from support import LOGGER, HermesCase, StubServer, api, hindsight
+from support import EVENTS, LOGGER, HermesCase, StubServer, api, hindsight
 
 KEY = "hsk-very-private-key"
 SECRET = "ghp_" + "a1B2" * 9
@@ -36,9 +36,8 @@ class RecordCase(HermesCase):
 
     def fire(self, event, task_id, **fields):
         """Hermes' own call site and payload, delivered to the hooks this plugin registered."""
-        hook = self.ctx.hooks.get(event)
-        if hook and self.deliver:
-            hook(task_id=task_id, profile_name="default", telemetry_schema_version=1, **fields)
+        if self.deliver and event in EVENTS:
+            self.ctx.fire(event, task_id=task_id, telemetry_schema_version=1, **fields)
 
     def configure(self, **config):
         path = self.root / "hindsight" / "config.json"
@@ -160,7 +159,7 @@ class ReportedBoardTests(RecordCase):
 
     def test_card_on_no_board_warns(self):
         with self.assertLogs(LOGGER, "WARNING") as logs:
-            self.ctx.hooks["kanban_task_completed"](board="ops", task_id="t_gone", run_id=1, summary="private")
+            self.ctx.fire("kanban_task_completed", board="ops", task_id="t_gone", run_id=1, summary="private")
         self.assertEqual(len(logs.records), 1)
         self.assertIn("t_gone", logs.output[0])
 
@@ -299,17 +298,7 @@ class CatchUpTests(RecordCase):
 
 class SyncTests(RecordCase):
     def sync(self, *argv):
-        import argparse
-        import contextlib
-        import io
-
-        _, setup, handler = self.ctx.cli
-        parser = argparse.ArgumentParser()
-        setup(parser)
-        out = io.StringIO()
-        with contextlib.redirect_stdout(out):
-            code = handler(parser.parse_args(["sync", *argv]))
-        return code, out.getvalue()
+        return self.ctx.cli("sync", *argv)
 
     def test_sends_only_missing_cards_and_then_nothing(self):
         self.complete(self.card())

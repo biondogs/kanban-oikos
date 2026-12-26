@@ -15,14 +15,26 @@ import uuid
 from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Annotated, Literal
 from urllib.parse import unquote
 
+from hermes_sdk import Plugin, ToolError
+from pydantic import Field
+
+from . import host
 from .banks import write_json, write_text
-from .guidance import MAX_RULES, Guidance, GuidanceError, boards_dir, in_worker, parse_skill, read_text
+from .guidance import (
+    MAX_RULES,
+    Guidance,
+    GuidanceError,
+    boards_dir,
+    in_worker,
+    parse_skill,
+    read_text,
+)
 
 logger = logging.getLogger(__name__)
 
-TOOL = "kanban_suggest_guidance"
 MAX_WAITING = 20
 
 
@@ -41,55 +53,37 @@ class Suggestion:
         return self.path.stem
 
 
-def register(ctx) -> None:
-    ctx.register_tool(name=TOOL, toolset="kanban_oikos", schema=SCHEMA, handler=_suggest, check_fn=in_worker)
+group = Plugin()
 
 
-SCHEMA = {
-    "name": TOOL,
-    "description": (
-        "Suggest a new rule or skill for the kanban board you are working on, when you learned something that every later "
-        "agent on this board should know. The operator decides; until then nothing changes. Do not use it for notes about "
-        "this one card."),
-    "parameters": {
-        "type": "object",
-        "properties": {
-            "kind": {"type": "string", "enum": ["rule", "skill"]},
-            "text": {"type": "string", "description": "The rule, in one or two sentences; or the whole SKILL.md of the skill, "
-                                                      "with front matter that holds name and description."},
-            "name": {"type": "string", "description": "For a skill: its name, of letters, digits, - and _."},
-            "reason": {"type": "string", "description": "What happened that makes this useful."},
-        },
-        "required": ["kind", "text"],
-    },
-}
-
-
-def _suggest(params, **kwargs) -> str:
+@group.tool(available=in_worker, toolset="kanban_oikos")
+def kanban_suggest_guidance(
+    kind: Literal["rule", "skill"],
+    text: Annotated[str, Field(description="The rule, in one or two sentences; or the whole SKILL.md of the skill, with front "
+                                           "matter that holds name and description.")],
+    name: Annotated[str, Field(description="For a skill: its name, of letters, digits, - and _.")] = "",
+    reason: Annotated[str, Field(description="What happened that makes this useful.")] = "",
+):
+    """Suggest a new rule or skill for the kanban board you are working on, when you learned something that every later agent
+    on this board should know. The operator decides; until then nothing changes. Do not use it for notes about this one card."""
     try:
-        return json.dumps({"id": _file_suggestion(params), "status": "waiting for the operator"})
+        return {"id": _file_suggestion(kind, text, name, reason), "status": "waiting for the operator"}
     except GuidanceError as exc:
-        return json.dumps({"error": str(exc)})
+        return ToolError(str(exc))
     except OSError as exc:
-        return json.dumps({"error": f"the suggestion was not saved ({type(exc).__name__})"})
+        return ToolError(f"the suggestion was not saved ({type(exc).__name__})")
 
 
-def _file_suggestion(params: dict) -> str:
-    from hermes_cli.kanban_db import redact_review_value
-
+def _file_suggestion(kind: str, text: str, name: str, reason: str) -> str:
     if not in_worker():
         raise GuidanceError("only an agent that works a kanban card can suggest rules or skills")
-    kind = params.get("kind")
-    text, name, reason = (redact_review_value(str(params.get(k) or "")).strip() for k in ("text", "name", "reason"))
-    if not isinstance(params.get("text"), str) or not text:
+    text, name, reason = (host.redact(value).strip() for value in (text, name, reason))
+    if not text:
         raise GuidanceError("text is empty")
-    if kind == "rule":
-        if len(text) > MAX_RULES:
-            raise GuidanceError(f"a rule may have at most {MAX_RULES} characters")
-    elif kind == "skill":
+    if kind == "skill":
         parse_skill(name, Path("SKILL.md"), text)
-    else:
-        raise GuidanceError("kind must be rule or skill")
+    elif len(text) > MAX_RULES:
+        raise GuidanceError(f"a rule may have at most {MAX_RULES} characters")
     guidance = Guidance(os.environ.get("HERMES_KANBAN_BOARD", ""))
     if sum(s.board == guidance.board for s in suggestions()) >= MAX_WAITING:
         raise GuidanceError(f"{MAX_WAITING} suggestions for this board are already waiting for the operator")

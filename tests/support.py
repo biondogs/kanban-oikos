@@ -1,6 +1,8 @@
 """Shared fixtures. These tests run the plugin against real Hermes modules and real board databases."""
 
+import contextlib
 import importlib.util
+import io
 import json
 import os
 import sys
@@ -8,6 +10,11 @@ import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
+
+from hermes_sdk import ToolError
+from hermes_sdk.surface import PromptSession
+from hermes_sdk.testing import TestHost
+from hermes_sdk.tools import ArgumentError
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -27,31 +34,39 @@ from stub_server import StubServer  # noqa: F401
 LOGGER = "kanban_oikos"
 
 
-class StubCtx:
-    def __init__(self):
-        self.hooks = {}
-        self.tools = {}
-        self.offered_when = {}
-        self.sections = {}
-        self.skills = {}
+# What Hermes always sends with these events.
+EVENTS = {
+    "on_session_start": {"session_id": "s", "model": "m", "platform": "cli"},
+    "pre_llm_call": {"session_id": "s", "user_message": "work kanban task t_1", "conversation_history": [], "is_first_turn": True},
+    "kanban_task_completed": {"profile_name": "default"},
+    "kanban_task_blocked": {"profile_name": "default"},
+}
 
-    def register_hook(self, name, cb):
-        self.hooks[name] = cb
 
-    def register_tool(self, name, toolset, schema, handler, check_fn=None):
-        self.tools[name] = handler
-        self.offered_when[name] = check_fn
+class Host(TestHost):
+    """The SDK's own offline host, with short names for what these tests do."""
 
-    def register_system_prompt_section(self, id, content, *, position="after_memory", max_chars=4_000):
-        if len(content) > 4_000:
-            raise ValueError("over the limit of Hermes 1.0.7")
-        self.sections[id] = content
+    def fire(self, event, **payload):
+        [answer] = self.fire_hook(event, {**EVENTS[event], **payload})
+        return answer
 
-    def register_skill(self, name, path, description="", frontmatter=None):
-        self.skills[name] = (path, description, frontmatter)
+    def tool(self, name, /, **arguments):
+        try:
+            answer = self.call_tool(name, arguments)
+        except ArgumentError as exc:
+            return {"error": str(exc)}
+        return {"error": answer.message} if isinstance(answer, ToolError) else answer
 
-    def register_cli_command(self, name, help, setup, handler):
-        self.cli = (name, setup, handler)
+    def cli(self, name, *argv):
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            result = self.run_command(f"kanban-oikos {name}", argv)
+        return result.status, out.getvalue() + err.getvalue()
+
+    def instructions(self):
+        """What the plugin adds to a new session's system prompt."""
+        [section] = self.plugin.surfaces
+        return section.content(PromptSession())
 
 
 class HermesCase(unittest.TestCase):
@@ -88,6 +103,7 @@ class HermesCase(unittest.TestCase):
         return home
 
     def register(self):
-        ctx = StubCtx()
-        plugin.register(ctx)
-        return ctx
+        """The plugin as Hermes starts it in a process with the current environment."""
+        host = Host(plugin.plugin, plugin_id="kanban-oikos")
+        self.addCleanup(host.dispose)
+        return host.__enter__()

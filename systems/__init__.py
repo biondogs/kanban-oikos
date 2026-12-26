@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from importlib import import_module
 from typing import Protocol
 
+from .. import host
 from ..banks import warn_once
 
 DEFAULT = "hindsight"
@@ -79,6 +80,4 @@ def server(name: str) -> Server | None:
 
 def provider() -> str:
     """The active profile's memory.provider, "" for none."""
-    from hermes_cli.config import load_config
-
-    return str((load_config().get("memory") or {}).get("provider") or "")
+    return str((host.config().get("memory") or {}).get("provider") or "")

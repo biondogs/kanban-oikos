@@ -8,7 +8,7 @@
 #   run.sh qc        end-to-end test against a real Hindsight server, in test banks that it deletes afterwards;
 #                    needs HINDSIGHT_URL and HINDSIGHT_KEY_FILE
 #
-# Environment: HERMES="1.1.1 1.0.7" (releases to test), MODES="true false standalone" (see e2e.py), JOBS (containers at
+# Environment: HERMES="1.1.1" (releases to test), MODES="true false standalone" (see e2e.py), JOBS (containers at
 # once), IMAGE (name of the image, to test two checkouts at once), BANK_PREFIX and KEEP_BANKS=1 (qc).
 set -euo pipefail
 cd "$(dirname "$0")/../.."
@@ -21,7 +21,6 @@ results=$PWD/test/e2e/results
 commit_of() {
   case $1 in
     1.1.1) echo 4f19896848cf7d09d934ec99c12f1c2e6c7de6ec ;;
-    1.0.7) echo 364f6582025d4c9c85690e1030924699f175b02d ;;
     *) echo "unknown Hermes release $1" >&2; return 1 ;;
   esac
 }
@@ -58,7 +57,7 @@ export kind image results HINDSIGHT_URL="${HINDSIGHT_URL:-}" HINDSIGHT_KEY_FILE=
   BANK_PREFIX="${BANK_PREFIX:-}" KEEP_BANKS="${KEEP_BANKS:-}"
 
 mkdir -p "$results"
-for hermes in ${HERMES:=1.1.1 1.0.7}; do
+for hermes in ${HERMES:=1.1.1}; do
   commit=$(commit_of "$hermes")
   docker build -q --target "$stage" -t "$image:$hermes" --build-arg "HERMES_COMMIT=$commit" -f test/e2e/Dockerfile . > "$results/build-$hermes.txt" 2>&1 \
     || { tail -30 "$results/build-$hermes.txt"; exit 1; }

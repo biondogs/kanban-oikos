@@ -6,8 +6,13 @@ import json
 import sys
 import time
 from collections import Counter
+from collections.abc import Callable, Mapping
+from types import SimpleNamespace
 
-from . import guidance_cli, systems
+from hermes_sdk import CliArgument, CliContext, CliResult, Plugin
+from hermes_sdk.commands import CliValue
+
+from . import guidance_cli, host, systems
 from .api import ServerError
 from .banks import (
     CONFIG_FILENAME,
@@ -27,36 +32,18 @@ SYNC_FAILURE_LIMIT = 3
 CHECK_DAYS = 30
 
 
-def setup(parser) -> None:
-    commands = parser.add_subparsers(dest="oikos_cmd", required=True)
-
-    def command(name, run, help):
-        p = commands.add_parser(name, help=help)
-        p.set_defaults(oikos_run=run)
-        return p
-
-    command("show", _show, "print the board -> bank mapping")
-    p = command("set-board", _set_board, "set a board's bank")
-    p.add_argument("board")
-    p.add_argument("bank")
-    p.add_argument("--system", choices=systems.NAMES, help="the memory system that keeps the cards; without it, unchanged or hindsight")
-    command("unset-board", _unset_board, "remove a board's bank").add_argument("board")
-    p = command("set-default", _set_default, "set the bank of every unmapped board")
-    p.add_argument("bank")
-    p.add_argument("--system", choices=systems.NAMES)
-    p = command("sync", _sync, "save finished and blocked cards that have no receipt")
-    p.add_argument("--board", help="only this board")
-    p.add_argument("--dry-run", action="store_true", help="list the cards, send nothing")
-    p.add_argument("--all", action="store_true", help="include cards finished before the board was mapped")
-    command("check", _check, "check the banks, rules and skills, and the profiles that work the boards")
-    guidance_cli.setup(command)
+group = Plugin()
 
 
-def handle(args) -> int:
-    try:
-        return args.oikos_run(args, read_config(shared_dir()) or {"boards": {}})
-    except (ConfigError, GuidanceError) as exc:
-        return _fail(str(exc))
+def command(name: str, run: Callable[[SimpleNamespace, dict], int], help: str, *arguments: CliArgument) -> None:
+    """Declare `hermes kanban-oikos <name>`. *run* gets the values and the mapping, prints, and returns the exit code."""
+
+    @group.cli_command(f"{PLUGIN} {name}", help, arguments=arguments)
+    def handle(ctx: CliContext, values: Mapping[str, CliValue]) -> CliResult:
+        try:
+            return CliResult(status=run(SimpleNamespace(**values), read_config(shared_dir()) or {"boards": {}}))
+        except (ConfigError, GuidanceError) as exc:
+            return CliResult(status=_fail(str(exc)))
 
 
 def _fail(message: str) -> int:
@@ -108,15 +95,9 @@ def _unset_board(args, config: dict) -> int:
     return _save(config)
 
 
-def _existing_boards() -> list[str]:
-    from hermes_cli.kanban_db import list_boards
-
-    return [b["slug"] for b in list_boards(include_archived=False)]
-
-
 def _boards_with_a_bank(config: dict) -> list[str]:
     """Existing boards that are mapped or, with a default, every active one."""
-    return [b for b in _existing_boards() if resolve_bank(config, b)]
+    return [b for b in host.boards() if resolve_bank(config, b)]
 
 
 def _sync(args, config: dict) -> int:
@@ -162,7 +143,7 @@ def _sync(args, config: dict) -> int:
 
 
 def _check(args, config: dict) -> int:
-    existing, guided = _existing_boards(), guided_boards()
+    existing, guided = host.boards(), guided_boards()
     boards = sorted({*config["boards"], *_boards_with_a_bank(config), *guided})
     if not boards:
         return _fail("no board is mapped, and none has rules or skills")
@@ -171,7 +152,7 @@ def _check(args, config: dict) -> int:
         settings = resolve_bank(config, board)
         space = Space.of(settings) if settings else None
         print(f"{board} -> {space or 'no bank'}")
-        homes = {name: _profile_home(name) for name in (_recent_assignees(board) if board in existing else [])}
+        homes = {name: host.profile_home(name) for name in (_recent_assignees(board) if board in existing else [])}
         problems = [_space_problem(space, [home for home in homes.values() if home])] if space else []
         if board in guided:
             problems += _check_guidance(Guidance(board))
@@ -204,14 +185,12 @@ def _check_guidance(guidance: Guidance) -> list[str]:
 
 def _space_problem(space: Space, homes: list[str]) -> str | None:
     """Look for the space with the settings of the active profile or, when it does not use that system, of *homes*."""
-    from agent.runtime_scope import bind_profile_scope
-
     if systems.get(space.system) is None:
         return f"unknown memory system {space.system!r}"
     server = systems.server(space.system)
     for home in homes:
         if server is None:
-            with bind_profile_scope(home):
+            with host.profile_scope(home):
                 server = systems.server(space.system)
     if server is None:
         return f"bank not checked: no profile here has a usable {space.system} server"
@@ -225,34 +204,17 @@ def _space_problem(space: Space, homes: list[str]) -> str | None:
 
 
 def _recent_assignees(board: str) -> list[str]:
-    from hermes_cli.kanban_db import list_tasks
-    from hermes_cli.kanban_db_connect import connect_closing
-
     since = time.time() - CHECK_DAYS * 86400
-    with connect_closing(board=board) as conn:
-        tasks = list_tasks(conn, include_archived=True)
+    with host.open_board(board) as conn:
+        tasks = host.tasks(conn)
     return sorted({t.assignee for t in tasks
                    if t.assignee and max(t.created_at or 0, t.started_at or 0, t.completed_at or 0) >= since})
 
 
-def _profile_home(name: str) -> str | None:
-    """None for an assignee that is no profile here: a person or an outside agent."""
-    from hermes_cli.profiles import resolve_profile_env
-
-    try:
-        return resolve_profile_env(name)
-    except (FileNotFoundError, ValueError):
-        return None
-
-
 def _inspect_profile(home: str, space: Space | None) -> tuple[list[str], list[str]]:
     """What is broken in this profile for a board with or without a bank, and what is only worth knowing."""
-    from agent.runtime_scope import bind_profile_scope
-    from hermes_cli.config import load_config
-    from hermes_constants import get_hermes_home
-
-    with bind_profile_scope(home):
-        plugins, folder = load_config().get("plugins") or {}, get_hermes_home() / "plugins"
+    with host.profile_scope(home):
+        plugins, folder = host.config().get("plugins") or {}, host.home() / "plugins"
         provider = systems.provider()
         system = systems.get(provider)
         problems = [f"{name} is not installed" for name in (PLUGIN, *([provider] if system and space else []))
@@ -274,3 +236,17 @@ def _inspect_profile(home: str, space: Space | None) -> tuple[list[str], list[st
         if plugins.get("isolation") == "host":
             notes.append("plugins.isolation: host keeps the plugin from choosing the bank")
     return problems, notes
+
+
+_BOARD, _BANK = CliArgument("board"), CliArgument("bank")
+_SYSTEM = CliArgument("--system", "the memory system that keeps the cards; without it, unchanged or hindsight", choices=systems.NAMES)
+command("show", _show, "print the board -> bank mapping")
+command("set-board", _set_board, "set a board's bank", _BOARD, _BANK, _SYSTEM)
+command("unset-board", _unset_board, "remove a board's bank", _BOARD)
+command("set-default", _set_default, "set the bank of every unmapped board", _BANK, _SYSTEM)
+command("sync", _sync, "save finished and blocked cards that have no receipt",
+        CliArgument("--board", "only this board"),
+        CliArgument("--dry-run", "list the cards, send nothing", flag=True),
+        CliArgument("--all", "include cards finished before the board was mapped", flag=True))
+command("check", _check, "check the banks, rules and skills, and the profiles that work the boards")
+guidance_cli.declare(command)

@@ -4,33 +4,10 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from hermes_sdk import CliArgument
+
 from .guidance import Guidance, GuidanceError, in_worker, read_text
-from .suggestions import TOOL, approve, find_suggestion, suggestions
-
-
-def setup(command) -> None:
-    p = command("rules", _rules, "print, set or clear a board's rules")
-    p.add_argument("board")
-    change = p.add_mutually_exclusive_group()
-    change.add_argument("--from", dest="source", metavar="FILE", help="use the text of this file")
-    change.add_argument("--clear", action="store_true")
-    command("skills", _skills, "list a board's skills").add_argument("board")
-    p = command("add-skill", _add_skill, "copy a skill folder to a board, in place of an earlier one of that name")
-    p.add_argument("board")
-    p.add_argument("folder", help="a folder with a SKILL.md; its name becomes the skill's name")
-    p.add_argument("--always", action="store_true", help="give it to every worker in full instead of offering it")
-    p = command("set-skill", _set_skill, "offer a skill, or give it to every worker in full")
-    p.add_argument("board")
-    p.add_argument("name")
-    p.add_argument("mode", choices=("offered", "always"))
-    p = command("remove-skill", _remove_skill, "remove a skill from a board")
-    p.add_argument("board")
-    p.add_argument("name")
-    command("suggestions", _suggestions, "list the rules and skills that agents suggest")
-    p = command("approve", _approve, "put a suggestion into effect")
-    p.add_argument("id")
-    p.add_argument("--replace", action="store_true", help="replace a skill of the same name")
-    command("reject", _reject, "delete a suggestion").add_argument("id")
+from .suggestions import approve, find_suggestion, kanban_suggest_guidance, suggestions
 
 
 def _for_change(board: str) -> Guidance:
@@ -47,15 +24,18 @@ def _guidance(board: str) -> Guidance:
 
 def _operator_only() -> None:
     if in_worker():
-        raise GuidanceError(f"an agent that works a card cannot change rules or skills; it can suggest one with {TOOL}")
+        raise GuidanceError(f"an agent that works a card cannot change rules or skills; it can suggest one with {kanban_suggest_guidance.__name__}")
 
 
 def _rules(args, config: dict) -> int:
+    source = getattr(args, "from")
+    if source and args.clear:
+        raise GuidanceError("use either --from or --clear")
     if args.clear:
         _for_change(args.board).rules_path.unlink(missing_ok=True)
         print("removed the rules")
-    elif args.source:
-        _for_change(args.board).set_rules(read_text(Path(args.source)))
+    elif source:
+        _for_change(args.board).set_rules(read_text(Path(source)))
         print("saved the rules; they apply to the next card")
     else:
         guidance = _guidance(args.board)
@@ -120,3 +100,20 @@ def _reject(args, config: dict) -> int:
     find_suggestion(args.id).path.unlink()
     print("deleted the suggestion")
     return 0
+
+
+def declare(command) -> None:
+    board, name, id = CliArgument("board"), CliArgument("name"), CliArgument("id")
+    command("rules", _rules, "print, set or clear a board's rules", board,
+            CliArgument("--from", "use the text of this file"), CliArgument("--clear", flag=True))
+    command("skills", _skills, "list a board's skills", board)
+    command("add-skill", _add_skill, "copy a skill folder to a board, in place of an earlier one of that name", board,
+            CliArgument("folder", "a folder with a SKILL.md; its name becomes the skill's name"),
+            CliArgument("--always", "give it to every worker in full instead of offering it", flag=True))
+    command("set-skill", _set_skill, "offer a skill, or give it to every worker in full", board, name,
+            CliArgument("mode", choices=("offered", "always")))
+    command("remove-skill", _remove_skill, "remove a skill from a board", board, name)
+    command("suggestions", _suggestions, "list the rules and skills that agents suggest")
+    command("approve", _approve, "put a suggestion into effect", id,
+            CliArgument("--replace", "replace a skill of the same name", flag=True))
+    command("reject", _reject, "delete a suggestion", id)

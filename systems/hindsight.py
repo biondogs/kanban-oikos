@@ -6,6 +6,7 @@ import json
 from dataclasses import dataclass
 from urllib.parse import quote, urlencode
 
+from .. import host
 from ..api import Api, ServerError, secret
 from ..banks import pin_env, warn_once
 
@@ -57,10 +58,8 @@ def name_problem(bank: str) -> str | None:
 
 def profile_config() -> dict:
     """The active profile's hindsight/config.json, {} when absent or unreadable."""
-    from hermes_constants import get_hermes_home
-
     try:
-        config = json.loads((get_hermes_home() / "hindsight" / "config.json").read_text(encoding="utf-8-sig"))
+        config = json.loads((host.home() / "hindsight" / "config.json").read_text(encoding="utf-8-sig"))
     except (OSError, ValueError):
         return {}
     return config if isinstance(config, dict) else {}

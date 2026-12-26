@@ -7,6 +7,7 @@ import re
 from dataclasses import dataclass
 from urllib.parse import quote
 
+from .. import host
 from ..api import Api, ServerError
 from ..banks import warn_once
 from . import PinError
@@ -73,17 +74,14 @@ class Honcho:
 
 
 def server() -> Honcho | None:
-    from hermes_cli.config import load_config
-    from plugins.memory import import_provider_module
-
     config = profile_config()
     url = _usable(config) and (
-        config.base_url or (load_config().get("honcho") or {}).get("base_url") or URLS.get(config.environment))
+        config.base_url or (host.config().get("honcho") or {}).get("base_url") or URLS.get(config.environment))
     if not url:
         warn_once("this profile has no usable Honcho settings; card records are not saved")
         return None
     # The access token of a signed-in profile lasts an hour; None for any other key.
-    token, _ = import_provider_module("honcho", "oauth").ensure_fresh_token(config.bound_config_path(), config.host)
+    token, _ = host.provider_module("honcho", "oauth").ensure_fresh_token(config.bound_config_path(), config.host)
     key = token or config.api_key
     # Without a peerName Honcho knows this machine's user by uid.
     peer = config.peer_name or (f"uid:{os.getuid()}" if hasattr(os, "getuid") else config.ai_peer)
@@ -93,10 +91,8 @@ def server() -> Honcho | None:
 
 def pin(workspace: str) -> None:
     """No setting of Honcho's beats all others, so its config class is made to answer with this workspace."""
-    from plugins.memory import import_provider_module
-
     try:
-        cls = import_provider_module("honcho", "client").HonchoClientConfig
+        cls = host.provider_module("honcho", "client").HonchoClientConfig
         originals = {name: getattr(cls, name).__func__ for name in ("from_global_config", "from_env")}
         missing = {"workspace_id", "host", "raw"} - cls.__dataclass_fields__.keys()
     except ImportError:
@@ -127,12 +123,9 @@ def name_problem(workspace: str) -> str | None:
 
 def profile_config():
     """What the honcho plugin itself reads for the active profile (HonchoClientConfig), None when it cannot be asked."""
-    from agent.secret_scope import UnscopedSecretError
-    from plugins.memory import import_provider_module
-
     try:
-        return import_provider_module("honcho", "client").HonchoClientConfig.from_global_config()
-    except (ImportError, UnscopedSecretError):
+        return host.provider_module("honcho", "client").HonchoClientConfig.from_global_config()
+    except (ImportError, host.unscoped_secret_error()):
         return None
 
 
