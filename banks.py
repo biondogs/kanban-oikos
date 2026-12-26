@@ -117,12 +117,16 @@ def resolve_bank(config: dict | None, board: str) -> dict | None:
 
 
 def write_json(path: Path, value: dict) -> Path:
+    return write_text(path, json.dumps(value, indent=2))
+
+
+def write_text(path: Path, text: str) -> Path:
     """Write atomically and readable by every profile; the files hold no secrets."""
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.")
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as handle:
-            json.dump(value, handle, indent=2)
+            handle.write(text)
         os.chmod(tmp, 0o644)
         os.replace(tmp, path)
     except BaseException:

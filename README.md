@@ -9,6 +9,7 @@ another of [these systems](#memory-systems).
 1. **Bank choice.** While an agent works a card, its memory session reads from and writes to the board's bank.
 2. **Card record.** When a card is finished or blocked, the plugin saves one short record of it to the board's bank.
    This does not depend on the agent's own memory settings.
+3. **Rules and skills.** A board can have its own rules and skills. Every agent that works one of its cards gets them.
 
 Chats and scheduled jobs are not affected, and no transcripts are saved.
 
@@ -61,8 +62,9 @@ of the board's system.
   The key goes only to that server; it is never stored, logged or shown, and redirects are refused.
 - **Reads outside its own data:** Hermes' kanban databases (read-only), and, for `check`, the `config.yaml`, plugin
   folders and memory settings of the profiles that work the boards.
-- **Writes:** its mapping and receipts in `<kanban home>/plugin-data/kanban-oikos/`. Holographic
+- **Writes:** its mapping, receipts, rules, skills and suggestions in `<kanban home>/plugin-data/kanban-oikos/`. Holographic
   banks are there too. In a worker process it sets the variable that chooses the bank, such as `HINDSIGHT_BANK_ID`.
+- **Instructions:** a board's rules and always-on skills go into the requests of the workers of that board.
 - **Nothing else:** no shell commands, background processes, dependencies or self-updates.
 - **Internal Hermes modules:** it reads boards and profiles through Hermes modules that are not public API, because the
   Python SDK has no equivalent yet. A Hermes release can break it.
@@ -78,6 +80,8 @@ hermes kanban-oikos check                      # exit 1 if anything is missing
 hermes kanban-oikos sync [--board B] [--dry-run] [--all]
 ```
 
+The commands for rules and skills are [below](#rules-and-skills).
+
 - `check` lists, for each mapped board, the profiles assigned to its cards in the last 30 days, and says whether each
   can save its cards and use the board's bank. It also checks that the bank exists on the server. `MISSING` lines are
   faults and give exit code 1. `note` lines do not: an assignee that is no profile on this machine (a person, an outside
@@ -89,6 +93,30 @@ hermes kanban-oikos sync [--board B] [--dry-run] [--all]
   for a board in a system that only another profile uses, run it with `hermes -p <profile>`.
 
 The read-only `kanban_memory_bank` tool shows agents the mapping, the session's bank and the last 5 saved cards.
+
+## Rules and skills
+
+They work with any memory system, and on boards without a bank.
+
+```bash
+hermes kanban-oikos rules <board> [--from FILE | --clear]           # without an option: print them
+hermes kanban-oikos skills <board>
+hermes kanban-oikos add-skill <board> <folder> [--always]           # a folder with a SKILL.md
+hermes kanban-oikos set-skill <board> <skill> offered|always
+hermes kanban-oikos remove-skill <board> <skill>
+hermes kanban-oikos suggestions                                     # what agents suggest
+hermes kanban-oikos approve <id> [--replace] | reject <id>
+```
+
+- **Rules** are part of the instructions of every worker of the board, up to 3,700 characters.
+- **Skills** are offered to the board's workers as `kanban-oikos:<skill>`, and an agent reads one when it is useful. A skill
+  that is always on is given to every worker in full. All always-on skills of a board together may have 9,000 characters.
+- **Suggestions:** a worker can suggest a rule or a skill with the tool `kanban_suggest_guidance`. It changes nothing until
+  you approve it. At most 20 can wait per board.
+- A change applies to the next card. `check` reports rules and skills that workers cannot get as written.
+- The files are in `<kanban home>/plugin-data/kanban-oikos/boards/<board>/`, and you may edit them there. The commands that
+  change them refuse to run inside a worker. That is no security barrier: an agent that may edit files outside its
+  workspace could also edit these.
 
 ## Mapping
 

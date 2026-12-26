@@ -23,7 +23,9 @@ optional_env:
   - SUPERMEMORY_NAMESPACE
 provides_tools:
   - kanban_memory_bank
+  - kanban_suggest_guidance
 provides_hooks:
   - on_session_start
+  - pre_llm_call
   - kanban_task_completed
   - kanban_task_blocked

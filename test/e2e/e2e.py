@@ -10,6 +10,7 @@ serves every profile. "standalone" (gateway.standalone in the named profiles) is
 import sys
 import threading
 
+import guidance_scenario
 from harness import (
     AGENTS,
     BANK_LINE,
@@ -50,6 +51,7 @@ def set_up(target, mode):
         hermes("kanban", "boards", "create", board)
         if bank:
             hermes("kanban-oikos", "set-board", board, bank)
+    guidance_scenario.set_up()
     # Start the gateway, as on a real machine. Cards that are dispatched together would race to start it.
     hermes("chat", "-q", "hello")
     wait_until_workers_exit()
@@ -89,6 +91,7 @@ def work_a_board(target, mode, board, bank):
     banks = {c["bank"] for c in server.calls[first_call:]}
     allowed = {bank} if bank else {target.own(a) for a in AGENTS}
     check(banks <= allowed, f"{board}: every memory call went to {sorted(allowed)}", banks)
+    guidance_scenario.check_board(target, board, ids)
 
 
 def chat_uses_its_own_bank(target, agent):
@@ -136,8 +139,11 @@ def scenario(target, mode):
         work_a_board(target, mode, board, bank)
     left = run("git", "-C", str(REPO), "status", "--porcelain", "--ignored")
     check(not left and not (REPO / ".hindsight").exists(), "the git workspace holds no file from the plugin", left)
+    first_prompt = len(target.server.prompts)
     for agent in AGENTS.keys() - {OTHER_PROVIDER}:
         chat_uses_its_own_bank(target, agent)
+    guidance_scenario.check_chats(target, first_prompt)
+    guidance_scenario.suggestions(target)
     outage(target)
     commands(target)
     logs = "".join(p.read_text(errors="replace") for p in ROOT.rglob("*.log") if p.is_file())
