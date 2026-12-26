@@ -50,7 +50,7 @@ class PluginBehaviorTests(HermesCase):
     def assert_disabled_but_loaded(self):
         ctx = self.register()
         self.assertNotIn("HINDSIGHT_BANK_ID", os.environ)
-        self.assertEqual(len(ctx.hooks), 3)
+        self.assertEqual(len(ctx.hooks), 4)
         self.assertFalse(json.loads(ctx.tools["kanban_memory_bank"]({}))["enabled"])
 
     def test_malformed_config_warns_and_registers_without_crash(self):

@@ -77,7 +77,7 @@ class WorkerBankTests(HermesCase):
 
     def test_registered_hooks(self):
         self.assertEqual(set(self.register().hooks),
-                         {"on_session_start", "kanban_task_completed", "kanban_task_blocked"})
+                         {"on_session_start", "pre_llm_call", "kanban_task_completed", "kanban_task_blocked"})
 
 
 class SharedMappingTests(HermesCase):

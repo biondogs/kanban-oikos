@@ -30,12 +30,24 @@ class StubCtx:
     def __init__(self):
         self.hooks = {}
         self.tools = {}
+        self.offered_when = {}
+        self.sections = {}
+        self.skills = {}
 
     def register_hook(self, name, cb):
         self.hooks[name] = cb
 
-    def register_tool(self, name, toolset, schema, handler):
+    def register_tool(self, name, toolset, schema, handler, check_fn=None):
         self.tools[name] = handler
+        self.offered_when[name] = check_fn
+
+    def register_system_prompt_section(self, id, content, *, position="after_memory", max_chars=4_000):
+        if len(content) > 4_000:
+            raise ValueError("over the limit of Hermes 1.0.7")
+        self.sections[id] = content
+
+    def register_skill(self, name, path, description="", frontmatter=None):
+        self.skills[name] = (path, description, frontmatter)
 
     def register_cli_command(self, name, help, setup, handler):
         self.cli = (name, setup, handler)

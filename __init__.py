@@ -6,7 +6,7 @@ import json
 import logging
 import os
 
-from . import cli
+from . import cli, guidance, suggestions
 from .banks import BANK_ENV, load_mapping, resolve_bank
 from .records import bank_overrides, last_receipts, on_card_closed, session_bank
 
@@ -80,6 +80,8 @@ def register(ctx) -> None:
         },
         handler=_status,
     )
+    guidance.register(ctx)
+    suggestions.register(ctx)
     ctx.register_hook("kanban_task_completed", _card_hook("completed", "summary"))
     ctx.register_hook("kanban_task_blocked", _card_hook("blocked", "reason"))
     ctx.register_cli_command("kanban-oikos", "manage per-board memory banks", cli.setup, cli.handle)

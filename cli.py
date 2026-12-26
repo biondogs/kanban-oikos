@@ -6,7 +6,9 @@ import json
 import sys
 import time
 
+from . import guidance_cli
 from .banks import CONFIG_FILENAME, PLUGIN, ConfigError, read_config, resolve_bank, save_config, shared_dir
+from .guidance import Guidance, GuidanceError, guided_boards
 from .records import Hindsight, HindsightError, bank_overrides, missed_cards, pinned_board
 
 # Consecutive failures after which `sync` takes the server for down.
@@ -32,13 +34,14 @@ def setup(parser) -> None:
     p.add_argument("--board", help="only this board")
     p.add_argument("--dry-run", action="store_true", help="list the cards, send nothing")
     p.add_argument("--all", action="store_true", help="include cards finished before the board was mapped")
-    command("check", _check, "check the banks, and the profiles that work the mapped boards")
+    command("check", _check, "check the banks, rules and skills, and the profiles that work the boards")
+    guidance_cli.setup(command)
 
 
 def handle(args) -> int:
     try:
         return args.oikos_run(args, read_config(shared_dir()) or {"boards": {}})
-    except ConfigError as exc:
+    except (ConfigError, GuidanceError) as exc:
         return _fail(str(exc))
 
 
@@ -87,12 +90,15 @@ def _unset_board(args, config: dict) -> int:
     return _save(config)
 
 
-def _boards_with_a_bank(config: dict) -> list[str]:
-    """Existing boards that are mapped or, with a default, every active one."""
+def _existing_boards() -> list[str]:
     from hermes_cli.kanban_db import list_boards
 
-    existing = [b["slug"] for b in list_boards(include_archived=False)]
-    return [b for b in existing if resolve_bank(config, b)]
+    return [b["slug"] for b in list_boards(include_archived=False)]
+
+
+def _boards_with_a_bank(config: dict) -> list[str]:
+    """Existing boards that are mapped or, with a default, every active one."""
+    return [b for b in _existing_boards() if resolve_bank(config, b)]
 
 
 def _sync(args, config: dict) -> int:
@@ -129,23 +135,25 @@ def _sync(args, config: dict) -> int:
 
 
 def _check(args, config: dict) -> int:
-    active = _boards_with_a_bank(config)
-    boards = sorted({*config["boards"], *active})
+    existing, guided = _existing_boards(), guided_boards()
+    boards = sorted({*config["boards"], *_boards_with_a_bank(config), *guided})
     if not boards:
-        return _fail("no board is mapped")
+        return _fail("no board is mapped, and none has rules or skills")
     server = Hindsight.for_active_profile()
     missing = 0
     for board in boards:
-        bank = resolve_bank(config, board)["bank"]
-        print(f"{board} -> {bank}")
-        problems = [_bank_problem(server, bank)]
-        if board in active:
+        settings = resolve_bank(config, board)
+        print(f"{board} -> {settings['bank'] if settings else 'no bank'}")
+        problems = [_bank_problem(server, settings["bank"])] if settings else []
+        if board in guided:
+            problems += _check_guidance(Guidance(board))
+        if board in existing:
             for profile in _recent_assignees(board):
                 home = _profile_home(profile)
                 if home is None:
                     print(f"  note     {profile}: not a profile on this machine, so not checked")
                     continue
-                found, notes = _inspect_profile(home)
+                found, notes = _inspect_profile(home, bool(settings))
                 problems += [f"profile {profile}: {p}" for p in found]
                 for note in notes:
                     print(f"  note     profile {profile}: {note}")
@@ -157,6 +165,15 @@ def _check(args, config: dict) -> int:
             missing += 1
             print(f"  MISSING  {problem}")
     return 1 if missing else 0
+
+
+def _check_guidance(guidance: Guidance) -> list[str]:
+    problems = guidance.problems()
+    if not problems:
+        skills, full = guidance.skills()[0], guidance.in_full()[0]
+        print(f"  ok       rules ({len(guidance.rules())} characters), {len(skills)} skill{'s' * (len(skills) != 1)}, "
+              f"{len(full)} always on")
+    return problems
 
 
 def _bank_problem(server: Hindsight | None, bank: str) -> str | None:
@@ -189,8 +206,8 @@ def _profile_home(name: str) -> str | None:
         return None
 
 
-def _inspect_profile(home: str) -> tuple[list[str], list[str]]:
-    """What is broken in this profile, and what is only worth knowing."""
+def _inspect_profile(home: str, has_bank: bool) -> tuple[list[str], list[str]]:
+    """What is broken in this profile for a board with or without a bank, and what is only worth knowing."""
     from agent.runtime_scope import bind_profile_scope
     from hermes_cli.config import load_config
     from hermes_constants import get_hermes_home
@@ -198,11 +215,13 @@ def _inspect_profile(home: str) -> tuple[list[str], list[str]]:
     with bind_profile_scope(home):
         config, folder = load_config(), get_hermes_home() / "plugins"
         plugins = config.get("plugins") or {}
-        uses_hindsight = (config.get("memory") or {}).get("provider") == "hindsight"
+        uses_hindsight = has_bank and (config.get("memory") or {}).get("provider") == "hindsight"
         problems = [f"{name} is not installed" for name in (PLUGIN, *(["hindsight"] if uses_hindsight else []))
                     if not (folder / name / "plugin.yaml").exists()]
         if PLUGIN not in (plugins.get("enabled") or []) or PLUGIN in (plugins.get("disabled") or []):
             problems.append(f"{PLUGIN} is not enabled")
+        if not has_bank:
+            return problems, []
         if Hindsight.for_active_profile() is None:
             problems.append("card records cannot be sent with its Hindsight mode or without a key")
         if not uses_hindsight:
