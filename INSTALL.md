@@ -2,7 +2,7 @@
 
 ## Requirements
 
-- Hermes 1.1 or later (tested on 1.1.1), and `git`.
+- Hermes 1.1.1 or later (tested on 1.1.1), and `git`.
 - A supported memory plugin, set up in each profile that works cards (`hermes memory setup`): Hindsight 2.0.0 in mode `cloud`
   or `local_external`, or one of the other [memory systems](README.md#memory-systems).
 

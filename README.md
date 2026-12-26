@@ -13,7 +13,7 @@ another of [these systems](#memory-systems).
 
 Chats and scheduled jobs are not affected, and no transcripts are saved.
 
-Built on Hermes' Python plugin SDK, so it needs Hermes 1.1 or later; tested on 1.1.1. Installation: [`INSTALL.md`](INSTALL.md).
+Built on Hermes' Python plugin SDK. Needs Hermes 1.1.1 or later; tested on 1.1.1. Installation: [`INSTALL.md`](INSTALL.md).
 
 ## Know this first
 
@@ -111,8 +111,8 @@ hermes kanban-oikos approve <id> [--replace] | reject <id>
 
 - **Rules** are part of the instructions of every worker of the board, up to 3,700 characters.
 - **Skills** are listed in the instructions of the board's workers, and an agent reads one with the tool
-  `kanban_board_skill` when it is useful. A skill
-  that is always on is given to every worker in full. All always-on skills of a board together may have 9,000 characters.
+  `kanban_board_skill` when it is useful. A skill that is always on is given to every worker in full. All always-on skills of
+  a board together may have 9,000 characters.
 - **Suggestions:** a worker can suggest a rule or a skill with the tool `kanban_suggest_guidance`. It changes nothing until
   you approve it. At most 20 can wait per board.
 - A change applies to the next card. `check` reports rules and skills that workers cannot get as written.
