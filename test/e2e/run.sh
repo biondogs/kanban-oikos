@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
 # Every test runs in a container. Building an image needs a network. Output goes to test/e2e/results.
 #
+#   run.sh all       everything below except qc, in one image
 #   run.sh dev       unit tests on the working tree, offline
 #   run.sh test      end-to-end test, offline, against stub servers
+#   run.sh features  every command, option and tool, offline, against stub servers
 #   run.sh systems   the other memory systems, offline, against test doubles of their servers
 #   run.sh selftest  the qc run, offline, against a tiny fake server
 #   run.sh qc        end-to-end test against a real Hindsight server, in test banks that it deletes afterwards;
@@ -16,7 +18,7 @@ cd "$(dirname "$0")/../.."
 kind=${1:-test}
 image=${IMAGE:-kanban-oikos-e2e}
 stage=hindsight
-if [ "$kind" = systems ]; then image=$image-systems stage=systems; fi
+case $kind in all | systems) image=$image-systems stage=systems ;; esac
 results=$PWD/test/e2e/results
 
 repository=https://github.com/NousResearch/hermes-agent
@@ -35,21 +37,32 @@ commit_of() {
   echo "$commit"
 }
 
+modes_of() {
+  case $1 in
+    dev) echo unit ;;
+    features) echo true ;;
+    test | systems) echo "${MODES:-true false standalone}" ;;
+    selftest) echo "${MODES:-true}" ;;
+    qc) echo "${MODES:-true standalone}" ;;
+  esac
+}
+
+kinds=$kind
 case $kind in
-  dev) modes="unit" ;;
-  test | systems) modes=${MODES:-true false standalone} ;;
-  selftest) modes=${MODES:-true} ;;
-  qc) modes=${MODES:-true standalone}; HERMES=${HERMES:-latest}; JOBS=${JOBS:-1}
+  all) kinds="dev features test systems selftest" ;;
+  dev | features | test | systems | selftest) ;;
+  qc) HERMES=${HERMES:-latest}; JOBS=${JOBS:-1}
       : "${HINDSIGHT_URL:?set the address of the Hindsight server}"
       [ -s "${HINDSIGHT_KEY_FILE:?set the file that holds the key}" ] || { echo "no key in $HINDSIGHT_KEY_FILE" >&2; exit 2; } ;;
-  *) sed -n '2,14s/^# \{0,1\}//p' "$0"; exit 2 ;;
+  *) sed -n '2,16s/^# \{0,1\}//p' "$0"; exit 2 ;;
 esac
 
 one() {
-  local hermes=$1 mode=$2 log="$results/$kind-$1-$2.txt" args=(--rm)
+  local kind=$1 hermes=$2 mode=$3 log="$results/$1-$2-$3.txt" args=(--rm)
   case $kind in
     dev) args+=(--network none -v "$PWD:/repo:ro" "$image:$hermes" bash /e2e/unit.sh) ;;
     test) args+=(--network none "$image:$hermes" python3 /e2e/e2e.py "$mode") ;;
+    features) args+=(--network none "$image:$hermes" python3 /e2e/features_e2e.py) ;;
     systems) args+=(--network none "$image:$hermes" python3 /e2e/systems_e2e.py "$mode") ;;
     selftest) args+=(--network none -e HINDSIGHT_URL=http://127.0.0.1:8888 "$image:$hermes" bash -c
       'mkdir -p /run/secrets && echo fake-key > /run/secrets/hindsight_key
@@ -63,7 +76,7 @@ one() {
   if [ "$status" = FAILED ]; then grep '^FAIL' "$log" || tail -20 "$log"; return 1; fi
 }
 export -f one
-export kind image results HINDSIGHT_URL="${HINDSIGHT_URL:-}" HINDSIGHT_KEY_FILE="${HINDSIGHT_KEY_FILE:-}" \
+export image results HINDSIGHT_URL="${HINDSIGHT_URL:-}" HINDSIGHT_KEY_FILE="${HINDSIGHT_KEY_FILE:-}" \
   BANK_PREFIX="${BANK_PREFIX:-}" KEEP_BANKS="${KEEP_BANKS:-}"
 
 mkdir -p "$results"
@@ -77,5 +90,5 @@ for hermes in $versions; do
   docker build -q --target "$stage" -t "$image:$hermes" --build-arg "HERMES_COMMIT=$commit" -f test/e2e/Dockerfile . > "$results/build-$hermes.txt" 2>&1 \
     || { tail -30 "$results/build-$hermes.txt"; exit 1; }
 done
-for hermes in $versions; do for mode in $modes; do echo "$hermes $mode"; done; done \
-  | xargs -P "${JOBS:-3}" -n 2 bash -c 'one "$0" "$1"'
+for hermes in $versions; do for k in $kinds; do for mode in $(modes_of "$k"); do echo "$k $hermes $mode"; done; done; done \
+  | xargs -P "${JOBS:-3}" -n 3 bash -c 'one "$0" "$1" "$2"'

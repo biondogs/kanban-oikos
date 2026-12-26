@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 from hermes_sdk import CliArgument
@@ -23,7 +24,8 @@ def _guidance(board: str) -> Guidance:
 
 
 def _operator_only() -> None:
-    if in_worker():
+    # Hermes takes HERMES_KANBAN_TASK away from the commands that a worker's agent runs, but leaves them the workspace.
+    if in_worker() or os.environ.get("HERMES_KANBAN_WORKSPACE"):
         raise GuidanceError(f"an agent that works a card cannot change rules or skills; it can suggest one with {kanban_suggest_guidance.__name__}")
 
 

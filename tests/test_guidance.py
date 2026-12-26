@@ -248,15 +248,17 @@ class GuidanceCommandTests(CommandCase, GuidanceCase):
         self.assertEqual(self.run_cli("add-skill", "ops", str(self.root / "absent"))[0], 1)
         self.assertIn("no skills", self.run_cli("skills", "ops")[1])
 
-    def test_worker_cannot_change_anything(self):
+    def test_neither_a_worker_nor_what_it_runs_can_change_anything(self):
         self.board_file("ops", "rules.md", "Old rule.")
         source = self.source()
-        os.environ["HERMES_KANBAN_TASK"] = "t_1"
-        for argv in (("rules", "ops", "--clear"), ("add-skill", "ops", source), ("approve", "x"), ("reject", "x"),
-                     ("remove-skill", "ops", "deploy"), ("set-skill", "ops", "deploy", "always")):
-            code, text = self.run_cli(*argv)
-            self.assertEqual(code, 1, argv)
-            self.assertIn(TOOL, text)
+        for mark in ("HERMES_KANBAN_TASK", "HERMES_KANBAN_WORKSPACE"):
+            os.environ[mark] = "x"
+            for argv in (("rules", "ops", "--clear"), ("add-skill", "ops", source), ("approve", "x"), ("reject", "x"),
+                         ("remove-skill", "ops", "deploy"), ("set-skill", "ops", "deploy", "always")):
+                code, text = self.run_cli(*argv)
+                self.assertEqual(code, 1, argv)
+                self.assertIn(TOOL, text)
+            del os.environ[mark]
         self.assertEqual(self.run_cli("rules", "ops")[1], "Old rule.\n")
 
     def test_check_covers_a_board_that_has_only_guidance(self):

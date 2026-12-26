@@ -102,7 +102,7 @@ def _boards_with_a_bank(config: dict) -> list[str]:
 
 def _sync(args, config: dict) -> int:
     boards = _boards_with_a_bank(config)
-    if pinned := pinned_board():
+    if (pinned := pinned_board()) is not None:
         boards = [b for b in boards if b == pinned]
     if args.board:
         boards = [b for b in boards if b == args.board.strip().lower()]
@@ -145,6 +145,8 @@ def _sync(args, config: dict) -> int:
 def _check(args, config: dict) -> int:
     existing, guided = host.boards(), guided_boards()
     boards = sorted({*config["boards"], *_boards_with_a_bank(config), *guided})
+    if (pinned := pinned_board()) is not None:
+        boards = [b for b in boards if b == pinned]
     if not boards:
         return _fail("no board is mapped, and none has rules or skills")
     missing = 0

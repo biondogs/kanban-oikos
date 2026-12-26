@@ -148,7 +148,7 @@ def _find_card(reported: str, task_id: str):
     kanban_complete(board=...) in a chat closes the card on that board, but Hermes reports the current one.
     """
     boards = [reported]
-    if not pinned_board():
+    if pinned_board() is None:
         boards += [b for b in host.boards() if b != reported]
     for board in boards:
         if host.board_exists(board):
@@ -184,5 +184,9 @@ def on_card_closed(reported: str, task_id: str, outcome: str, run_id: int | None
 
 
 def pinned_board() -> str | None:
-    """In a worker every board name opens the worker's own database, so only that board may be read."""
-    return os.environ.get("HERMES_KANBAN_BOARD") if os.environ.get("HERMES_KANBAN_TASK") else None
+    """The only board that may be read here, None for all.
+
+    HERMES_KANBAN_DB makes every board name open one database. Hermes sets it for a worker, and the commands that the
+    worker's agent runs inherit it, but not HERMES_KANBAN_TASK.
+    """
+    return os.environ.get("HERMES_KANBAN_BOARD", "") if os.environ.get("HERMES_KANBAN_DB") else None

@@ -464,14 +464,23 @@ class SyncTests(RecordCase):
             self.assertEqual(self.sync()[0], 1)
         self.assertEqual(len(self.server.saves()), 3)
 
-    def test_worker_cannot_sync_another_board(self):
-        # A worker's board database is pinned, so another board's name would read this board's cards.
+    def test_commands_of_a_worker_stay_on_its_board(self):
+        # What a worker's agent runs inherits the pinned database, so another board's name would read this board's cards.
         self.write_mapping({b: {"bank": b, "mapped_at": 1} for b in ("ops", "free")})
         self.missed()
-        os.environ.update(HERMES_KANBAN_TASK="t_1", HERMES_KANBAN_BOARD="ops",
-                          HERMES_KANBAN_DB=str(kb.kanban_db_path(board="ops")))
+        os.environ.update(HERMES_KANBAN_BOARD="ops", HERMES_KANBAN_DB=str(kb.kanban_db_path(board="ops")))
         self.sync()
         self.assertEqual([c["bank"] for c in self.server.saves()], ["ops"])
+        text = self.ctx.cli("check")[1]
+        self.assertIn("ops ->", text)
+        self.assertNotIn("free ->", text)
+
+    def test_pinned_database_of_an_unnamed_board_is_left_alone(self):
+        self.write_mapping({b: {"bank": b, "mapped_at": 1} for b in ("ops", "free")})
+        self.missed()
+        os.environ["HERMES_KANBAN_DB"] = str(kb.kanban_db_path(board="ops"))
+        self.sync()
+        self.assertEqual(self.server.saves(), [])
 
 
 if __name__ == "__main__":
