@@ -10,7 +10,7 @@ The plugin uses only Hermes' public SDK and command line, and passes `hermes plu
   `check` names what is missing. Until then agents keep their own memory; cards are saved as before.
 - After a save, the plugin looks for missed cards that were finished or blocked. Cards blocked a second time or by a dependency
   wait for `sync`.
-
+- `check` counts a supermemory `memory_scope` of `user` or `chat` as `MISSING`; it was a note.
 - `sync` and `check` no longer run in the terminal of an agent that works a card: Hermes does not let it list a board's cards.
 
 ### Added

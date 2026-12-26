@@ -42,8 +42,9 @@ a bank of the same name. Agents of one board share a memory only if they use the
 | `openviking` | account | keeping `OPENVIKING_ACCOUNT` out of `.env` | a root key on a `trusted` server, or a `dev` server; not a user's API key or `quick_local`; turns queued while the server is down go to the next session's account |
 | `honcho` | workspace | adding a block per board to `honcho.json` | an API key that is not limited to one workspace; `honcho_search` does not find card records, they reach the agent through what Honcho concludes from them |
 
-[`INSTALL.md`](INSTALL.md#3-connect-the-memory-system) has the steps. `check` names a step that is missing. Until it is done the agent
-keeps its own memory while it works the board's cards, and its log says why; the cards are saved all the same.
+[`INSTALL.md`](INSTALL.md#3-connect-the-memory-system) has the steps. `check` names a step that is missing. Until it is done, the
+agent does not share the board's memory: it keeps its own or, with supermemory, gets a part of the board's for each user. Its
+log says why. The cards are saved all the same.
 
 **Any other system**, such as Holographic, cannot be pointed at a board's bank by a plugin. Its agents can work the cards, and
 their cards are saved if the profile also has the settings of the board's system. To give such agents a memory per board, use a
@@ -93,6 +94,7 @@ The commands for rules and skills are [below](#rules-and-skills).
   again whose receipt names another bank, for example after a board got a new one. It uses the settings of the active profile;
   for a board in a system that only another profile uses, run it with `hermes -p <profile>`.
 
+- `check` and `sync` are for you: they do not run in the terminal of an agent that works a card.
 - `profile` is how `check` asks each profile. It is of use in scripts.
 
 The read-only `kanban_memory_bank` tool shows agents the mapping, the session's bank and the last 5 saved cards. The skill
