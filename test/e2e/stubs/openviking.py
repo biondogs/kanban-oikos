@@ -105,11 +105,15 @@ class Handler(BaseHTTPRequestHandler):
         return self._reply(None, 404, {"code": "NOT_FOUND", "message": f"the double has no {self.command} {path}"})
 
 
-def configure(home: Path, url: str, own: str) -> None:
+def configure(home: Path, url: str, own: str, boards: tuple[str, ...] = ()) -> None:
     """As the wizard saves a root key by default: in a named ovcli.conf that the profile is linked to.
 
-    A user key, its first choice, cannot be sent to a board's space.
+    A user key, its first choice, cannot be sent to a board's space. Without *boards*, .env also names the account, which
+    INSTALL.md asks to remove.
     """
+    env = home / ".env"
+    kept = [line for line in (env.read_text().splitlines() if env.exists() else []) if not line.startswith("OPENVIKING_ACCOUNT=")]
+    env.write_text("\n".join([*kept, *([] if boards else [f"OPENVIKING_ACCOUNT={own}"]), ""]))
     path = Path.home() / ".openviking" / f"ovcli.conf.{own}"
     path.parent.mkdir(exist_ok=True)
     path.write_text(json.dumps({"url": url, "api_key": KEY, "root_api_key": KEY, "account": own, "user": "default"}))

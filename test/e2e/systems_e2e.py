@@ -24,8 +24,9 @@ from harness import (
 from stub_server import StubServer
 
 SYSTEMS = ("mem0", "honcho", "openviking", "supermemory")
-# These need a step by the operator, which `check` asks for: {system: what it says without it}.
-TO_CONNECT = {"mem0": "mem0.json has a user_id", "honcho": "honcho.json has no block"}
+# What `check` says without the step of INSTALL.md that connects the system.
+TO_CONNECT = {"mem0": "mem0.json has a user_id", "honcho": "honcho.json has no block",
+              "openviking": "OPENVIKING_ACCOUNT in the profile's .env", "supermemory": "memory_scope user splits"}
 SHARED = ROOT / "plugin-data" / "kanban-oikos"
 
 
@@ -35,12 +36,11 @@ def space_of(system, board):
 
 def configure(system, module, url):
     """The profile's settings, with the step that connects it to its boards."""
-    boards = (tuple(space_of(system, board) for board in ("a", "b")),) if system in TO_CONNECT else ()
-    module.configure(home(system), url, f"own-{system}", *boards)
+    module.configure(home(system), url, f"own-{system}", tuple(space_of(system, board) for board in ("a", "b")))
 
 
 def asked_to_connect(stubs):
-    """Straight from the systems' own setup, `check` names what is still to do."""
+    """Before the step that connects each system, `check` names it."""
     cards = {}
     for system in TO_CONNECT:
         module, stub = stubs[system]
@@ -50,7 +50,8 @@ def asked_to_connect(stubs):
     for system, reason in TO_CONNECT.items():
         check(f"MISSING  profile {system}: {reason}" in text, f"{system}: check asks for the missing step", text)
         hermes("kanban", "--board", f"{system}-a", "archive", cards[system])
-        configure(system, *stubs[system][:1], stubs[system][1].url)
+        module, stub = stubs[system]
+        configure(system, module, stub.url)
 
 
 def set_up(mode, stubs):

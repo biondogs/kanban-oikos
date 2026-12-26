@@ -21,15 +21,15 @@ READS = {("POST", "search"), ("POST", "profile"), ("POST", "list"), ("GET", "doc
 WRITES = {("POST", "document"), ("PATCH", "document"), ("DELETE", "document"), ("DELETE", "memories")}
 
 
-def configure(home: Path, url: str, own: str) -> None:
+def configure(home: Path, url: str, own: str, boards: tuple[str, ...] = ()) -> None:
     """The setup wizard's files: the config panel's, and the key in .env.
 
     For a new setup the wizard chooses memory_scope "user", which appends the platform and the user to every namespace, the
-    board's too. "shared" is what makes *own* the profile's space.
+    board's too. INSTALL.md asks for "shared" when the profile works *boards*; it also makes *own* the profile's space.
     """
     panel, env = home / "supermemory" / "config.json", home / ".env"
     panel.parent.mkdir(exist_ok=True)
-    panel.write_text(json.dumps({"base_url": url, "memory_scope": "shared", "namespace": own}))
+    panel.write_text(json.dumps({"base_url": url, "memory_scope": "shared" if boards else "user", "namespace": own}))
     lines = env.read_text().splitlines() if env.exists() else []
     kept = [line for line in lines if not line.startswith("SUPERMEMORY_API_KEY=")]
     env.write_text("\n".join([*kept, f"SUPERMEMORY_API_KEY={KEY}", ""]))
