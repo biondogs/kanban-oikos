@@ -64,7 +64,15 @@ No `kanban-oikos` line, although the bank is right, means that Hermes gave up on
 a plugin has 10 seconds, which an overloaded machine can exceed. The card is then not saved until the next save on that board
 or `sync`. Raise the limit with `hermes -p <profile> config set plugins.load_timeout_seconds 60`.
 
-## 4. Save older cards (optional)
+## 4. Give boards rules and skills (optional)
+
+```bash
+hermes kanban-oikos rules ops --from ops-rules.md
+hermes kanban-oikos add-skill ops ./skills/deploy
+hermes kanban-oikos suggestions    # what agents suggest, for you to approve or reject
+```
+
+## 5. Save older cards (optional)
 
 ```bash
 hermes kanban-oikos sync --dry-run --all   # list them

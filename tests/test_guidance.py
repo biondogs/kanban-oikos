@@ -219,8 +219,12 @@ class GuidanceCommandTests(CommandCase, GuidanceCase):
         self.assertEqual(self.run_cli("set-skill", "ops", "deploy", "offered")[0], 0)
         self.assertRegex(self.run_cli("skills", "ops")[1], r"deploy +offered")
         self.assertEqual(self.run_cli("set-skill", "ops", "absent", "always")[0], 1)
+        self.run_cli("set-skill", "ops", "deploy", "always")
         self.assertEqual(self.run_cli("remove-skill", "ops", "deploy")[0], 0)
         self.assertFalse((self.shared / "boards/ops/skills/deploy").exists())
+        self.board_file("ops", "skills/deploy/SKILL.md", "---\ndescription: Another skill.\n---\n")
+        self.assertRegex(self.run_cli("skills", "ops")[1], r"deploy +offered +Another skill\.")
+        self.run_cli("remove-skill", "ops", "deploy")
         self.assertEqual(self.run_cli("remove-skill", "ops", "../skills")[0], 1)
 
     def test_folder_without_a_usable_skill_is_refused(self):
