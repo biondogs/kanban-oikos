@@ -81,8 +81,10 @@ def suggestions(target):
     check(NEW_RULE in listed and card in listed and "It was stuck." in listed, "the suggestion waits for the operator", listed)
 
     def is_a_rule():
-        card = work_a_card("alpha", "a later card")
-        return all(NEW_RULE in text for text, _ in prompts_for(server, card))
+        """Whether it is in the instructions of a later worker. A real memory may recall it from the first card as well."""
+        requests = [json.loads(text) for text, _ in prompts_for(server, work_a_card("alpha", "a later card"))]
+        print("mentioned by", {m["role"] for r in requests for m in r if NEW_RULE in json.dumps(m, ensure_ascii=False)} or "nobody")
+        return all(NEW_RULE in str(m["content"]) for r in requests for m in r if m["role"] == "system")
 
     check(not is_a_rule(), "a suggestion changes nothing")
     hermes("kanban-oikos", "approve", re.search(r"^[0-9a-f]{8}", listed, re.MULTILINE).group())

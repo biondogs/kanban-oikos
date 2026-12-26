@@ -20,8 +20,8 @@ _spec.loader.exec_module(plugin)
 
 sys.path.insert(0, str(ROOT / "test" / "e2e"))
 
-from kanban_oikos import banks, records  # noqa: E402,F401
-from stub_server import StubServer  # noqa: E402,F401
+from kanban_oikos import banks, records  # noqa: F401
+from stub_server import StubServer  # noqa: F401
 
 LOGGER = "kanban_oikos"
 
