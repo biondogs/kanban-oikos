@@ -60,6 +60,10 @@ Hindsight initialized: ... bank=ops-memory ...
 No `Hindsight initialized` line means that Hindsight did not start. The usual cause is that the Python package
 `hindsight_client` cannot be imported, and Hindsight says very little about it.
 
+No `kanban-oikos` line, although the bank is right, means that Hermes gave up on the plugin while it was loading: by default
+a plugin has 10 seconds, which an overloaded machine can exceed. The card is then not saved until the next save on that board
+or `sync`. Raise the limit with `hermes -p <profile> config set plugins.load_timeout_seconds 60`.
+
 ## 4. Save older cards (optional)
 
 ```bash

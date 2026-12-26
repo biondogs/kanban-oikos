@@ -137,5 +137,10 @@ def records(server, task_id):
 
 def finish(mode):
     """End the process at once: the gateways and the server thread are still running."""
+    if failures:  # the container and its logs are about to go
+        for agent in AGENTS:
+            log = home(agent) / "logs" / "agent.log"
+            lines = log.read_text(encoding="utf-8", errors="replace").splitlines() if log.exists() else []
+            print(f"\n--- warnings in the log of {agent}", *[x[:400] for x in lines if " WARNING " in x or " ERROR " in x][-40:], sep="\n")
     print(f"\nmode {mode}: {'FAILED ' + str(len(failures)) if failures else 'ALL PASSED'}", flush=True)
     os._exit(1 if failures else 0)

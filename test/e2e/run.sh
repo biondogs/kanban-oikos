@@ -60,4 +60,4 @@ for hermes in ${HERMES:=1.1.1 1.0.7}; do
     || { tail -30 "$results/build-$hermes.txt"; exit 1; }
 done
 for hermes in $HERMES; do for mode in $modes; do echo "$hermes $mode"; done; done \
-  | xargs -P "${JOBS:-6}" -n 2 bash -c 'one "$0" "$1"'
+  | xargs -P "${JOBS:-3}" -n 2 bash -c 'one "$0" "$1"'

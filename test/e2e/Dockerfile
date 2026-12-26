@@ -20,10 +20,11 @@ RUN hermes plugins install hindsight --no-enable \
       hermes -p "$profile" plugins install "$provider" --no-enable || exit 1; \
     done
 
-# Every profile uses the stub model that e2e.py serves on this port.
+# Every profile uses the stub model that e2e.py serves on this port. Hermes drops a plugin that needs more than 10 seconds to
+# load, which happens when many containers share a machine.
 RUN for profile in default quiet reviewer other; do \
       for setting in model.default=stub model.provider=custom model.base_url=http://127.0.0.1:9911/v1 \
-                     model.api_key=stub-model-key memory.provider=hindsight; do \
+                     model.api_key=stub-model-key memory.provider=hindsight plugins.load_timeout_seconds=60; do \
         hermes -p "$profile" config set "${setting%%=*}" "${setting#*=}" || exit 1; \
       done; \
     done \
