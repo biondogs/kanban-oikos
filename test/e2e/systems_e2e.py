@@ -92,10 +92,11 @@ def elsewhere(stubs):
 
 
 def replaced_and_caught_up(stubs):
+    """The cards belong to a person, so that no worker takes them between two commands."""
     for system, (module, stub) in stubs.items():
         board, space = f"{system}-a", space_of(system, "a")
         before = stub.records(space)
-        card = create_card(board, "Repair the pump", "--assignee", system)
+        card = create_card(board, "Repair the pump", "--assignee", "some-person")
         key = f"kanban:{board}:{card}"
         hermes("-p", system, "kanban", "--board", board, "block", card, "It waits for a gasket.")
         check("It waits for a gasket." in stub.records(space).get(key, ""), f"{system}: a blocked card is recorded")
@@ -106,7 +107,7 @@ def replaced_and_caught_up(stubs):
         check(set(now) == {*before, key} and all(now[k] == text for k, text in before.items()), f"{system}: other records stayed as they were")
         if system != "holographic":  # it has no server that could be down
             module.configure(home(system), "http://127.0.0.1:1", f"own-{system}")
-            late = create_card(board, "card during an outage", "--assignee", system)
+            late = create_card(board, "card during an outage", "--assignee", "some-person")
             hermes("-p", system, "kanban", "--board", board, "complete", late, "--summary", "Done in the dark.")
             module.configure(home(system), stub.url, f"own-{system}")
             check(f"kanban:{board}:{late}" not in stub.records(space), f"{system}: no record while the server is down")
