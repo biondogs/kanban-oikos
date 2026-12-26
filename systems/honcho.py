@@ -11,7 +11,6 @@ from ..api import Api, ServerError
 from ..banks import warn_once
 from . import PinError
 
-TITLE = "Honcho"
 NAME = re.compile(r"[a-zA-Z0-9_-]{1,512}")
 
 # The Honcho SDK's own addresses, by HONCHO_ENVIRONMENT.

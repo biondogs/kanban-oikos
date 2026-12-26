@@ -11,7 +11,6 @@ from ..api import Api, ServerError
 from ..banks import pin_env, warn_once
 from . import PinError
 
-TITLE = "OpenViking"
 ACCOUNT_ENV = "OPENVIKING_ACCOUNT"
 
 # The OpenViking plugin's own default.

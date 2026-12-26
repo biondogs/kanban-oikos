@@ -10,7 +10,6 @@ from urllib.parse import quote
 from ..api import Api, ServerError, secret
 from ..banks import pin_env, warn_once
 
-TITLE = "supermemory"
 NAMESPACE_ENV = "SUPERMEMORY_NAMESPACE"
 # The variable's name in the plugin's 1.x releases, which it still reads.
 OLD_NAMESPACE_ENV = "SUPERMEMORY_CONTAINER_TAG"
