@@ -161,7 +161,9 @@ A card that Hermes itself parks after repeated worker failures is not recorded: 
 Everything runs in containers, so it needs only Docker, and a network to build the images:
 
 ```bash
+bash test/e2e/run.sh all    # everything below except qc
 bash test/e2e/run.sh dev    # unit tests on the working tree
+bash test/e2e/run.sh features   # every command, option and tool, in a real Hermes
 bash test/e2e/run.sh test   # end-to-end test, offline, against stub servers
 bash test/e2e/run.sh systems   # the same for the other memory systems, with their real Hermes plugins
 HINDSIGHT_URL=http://host:8888 HINDSIGHT_KEY_FILE=~/hindsight.key \
@@ -176,6 +178,8 @@ HINDSIGHT_URL=http://host:8888 HINDSIGHT_KEY_FILE=~/hindsight.key \
   its own gateway with `gateway.standalone`.
 - It checks the bank of every worker's Hindsight session, that every mapped card gives exactly one record in the right
   bank, and that `sync` saves a card that was completed while Hindsight was down.
+- `features` also covers what each command refuses, what a worker's agent may run in its terminal, and how `check`, `sync` and
+  a broken mapping behave. It fails when a command, option or tool of the plugin was not used.
 - `systems` gives Holographic, Honcho, mem0, OpenViking and supermemory an agent and two boards each. It checks that agents
   read and write only their board's bank, that a completed card replaces its blocked record, and that `sync` catches up.
 - `qc` also reads the records back from the server. It uses only banks named `oikos-qc-<time>-...`: a relay in the container
