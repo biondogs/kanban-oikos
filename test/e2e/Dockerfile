@@ -36,5 +36,5 @@ RUN cd /plugin && git init -q . && git add -A \
       hermes -p "$profile" plugins install file:///plugin --enable || exit 1; \
     done
 
-COPY test/e2e/stub_server.py test/e2e/e2e.py /e2e/
+COPY test/e2e/*.py test/e2e/unit.sh /e2e/
 CMD ["python3", "/e2e/e2e.py"]

@@ -220,10 +220,9 @@ class FailureTests(RecordCase):
 
     def test_timeout_covers_an_answer_that_trickles_in(self):
         self.server.mode = "trickle"
-        threading.Timer(3, self.server.release.set).start()  # bounds the test when the client does not give up
         with mock.patch.object(records, "TIMEOUT", 0.2):
             self.assert_card_unaffected()
-        self.assertFalse(self.server.release.is_set(), "the client waited for the server")
+        self.assertTrue(self.server.abandoned.wait(5), "the client waited for the whole answer")
 
     def test_error_answers(self):
         for mode in ("unauthorized", "error", "rejected", "bad_json", "refused"):

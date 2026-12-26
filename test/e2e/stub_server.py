@@ -30,6 +30,7 @@ class StubServer(ThreadingHTTPServer):
         self.calls = []
         self.mode = "ok"  # ok | unauthorized | error | rejected | bad_json | refused | redirect | hang | trickle
         self.release = threading.Event()
+        self.abandoned = threading.Event()  # trickle: the client hung up before the answer was complete
         self._lock = threading.Lock()
 
     def record(self, call):
@@ -87,11 +88,17 @@ class Handler(BaseHTTPRequestHandler):
             return None
         if mode == "trickle":
             self.send_response(200)
-            self.send_header("Content-Length", "1000")
+            length = 200
+            self.send_header("Content-Length", str(length))
             self.end_headers()
-            while not self.server.release.wait(0.05):
-                self.wfile.write(b" ")
-                self.wfile.flush()
+            try:
+                for _ in range(length):
+                    self.wfile.write(b" ")
+                    self.wfile.flush()
+                    if self.server.release.wait(0.05):
+                        break
+            except ConnectionError:
+                self.server.abandoned.set()
             return None
         if mode == "redirect":
             return self._reply(302, {}, headers=[("Location", f"{self.server.url}/elsewhere")])

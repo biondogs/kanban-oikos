@@ -100,24 +100,27 @@ A card that Hermes itself parks after repeated worker failures is not recorded: 
 
 ## Tests
 
-Unit tests run against real Hermes 1.1.1 modules and throwaway board databases, so they need a Python environment with
-Hermes installed:
+Everything runs in containers, so it needs only Docker, and a network to build the images:
 
 ```bash
-python -m unittest discover -s tests
+bash test/e2e/run.sh dev    # unit tests on the working tree
+bash test/e2e/run.sh test   # end-to-end test, offline, against stub servers
+HINDSIGHT_URL=http://host:8888 HINDSIGHT_KEY_FILE=~/hindsight.key \
+  bash test/e2e/run.sh qc   # the same test against a real Hindsight server
 ```
 
-The end-to-end test dispatches real workers in a container without a network, against a stub model and a stub Hindsight
-server. It needs Docker, and a network only to build the image:
+- By default it tests Hermes 1.1.1 and 1.0.7. `HERMES`, `MODES` and `JOBS` narrow a run; `run.sh help` lists everything.
+- The end-to-end test dispatches real workers with a stub model. It runs four agents (normal settings, `auto_retain: false`,
+  a read-only reviewer, and one with another memory provider) on two mapped boards and one unmapped board, with
+  `gateway.multiplex_profiles` true and false. Hermes 1.1.1 rewrites `false` to `true`, so a third mode gives each profile
+  its own gateway with `gateway.standalone`.
+- It checks the bank of every worker's Hindsight session, that every mapped card gives exactly one record in the right
+  bank, and that `sync` saves a card that was completed while Hindsight was down.
+- `qc` also reads the records back from the server. It uses only banks named `oikos-qc-<time>-...`: a relay in the container
+  refuses every other bank, and the run deletes its banks at the end. The server's model processes about 15 short texts.
 
-```bash
-bash test/e2e/run.sh
-```
-
-It runs four agents (normal settings, `auto_retain: false`, a read-only reviewer, and one with another memory provider)
-on two mapped boards and one unmapped board, with `gateway.multiplex_profiles` true and false. Hermes 1.1.1 rewrites
-`false` to `true`, so a third run gives each profile its own gateway with `gateway.standalone`. It checks the bank of
-every worker's Hindsight session and that every mapped card gives exactly one record in the right bank.
+The unit tests run against real Hermes modules and throwaway board databases. In a Python environment with Hermes
+installed, `python -m unittest discover -s tests` works too.
 
 ## Licence
 
