@@ -13,7 +13,8 @@ another of [these systems](#memory-systems).
 
 Chats and scheduled jobs are not affected, and no transcripts are saved.
 
-Built on Hermes' Python plugin SDK. Needs Hermes 1.1.1 or later; tested on 1.1.1. Installation: [`INSTALL.md`](INSTALL.md).
+Built on Hermes' Python plugin SDK. Needs Hermes 1.1.1 or later. Tested on Linux (everything, in containers) and macOS (unit
+tests only); not yet on Windows. Installation: [`INSTALL.md`](INSTALL.md).
 
 ## Know this first
 
@@ -167,7 +168,8 @@ HINDSIGHT_URL=http://host:8888 HINDSIGHT_KEY_FILE=~/hindsight.key \
   bash test/e2e/run.sh qc   # the same test against a real Hindsight server
 ```
 
-- It tests Hermes 1.1.1. `MODES` and `JOBS` narrow a run; `run.sh help` lists everything.
+- It tests Hermes 1.1.1 and the latest release. `HERMES=main` tests the code of the next one. `MODES` and `JOBS` narrow a
+  run; `run.sh help` lists everything.
 - The end-to-end test dispatches real workers with a stub model. It runs four agents (normal settings, `auto_retain: false`,
   a read-only reviewer, and one with another memory provider) on two mapped boards and one unmapped board, with
   `gateway.multiplex_profiles` true and false. Hermes 1.1.1 rewrites `false` to `true`, so a third mode gives each profile

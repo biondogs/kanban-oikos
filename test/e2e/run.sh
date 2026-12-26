@@ -8,8 +8,9 @@
 #   run.sh qc        end-to-end test against a real Hindsight server, in test banks that it deletes afterwards;
 #                    needs HINDSIGHT_URL and HINDSIGHT_KEY_FILE
 #
-# Environment: HERMES="1.1.1" (releases to test), MODES="true false standalone" (see e2e.py), JOBS (containers at
-# once), IMAGE (name of the image, to test two checkouts at once), BANK_PREFIX and KEEP_BANKS=1 (qc).
+# Environment: HERMES="1.1.1 latest" (what to test: releases, latest for the newest release, main for what comes next),
+# MODES="true false standalone" (see e2e.py), JOBS (containers at once), IMAGE (name of the image, to test two checkouts
+# at once), BANK_PREFIX and KEEP_BANKS=1 (qc).
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 kind=${1:-test}
@@ -18,21 +19,30 @@ stage=hindsight
 if [ "$kind" = systems ]; then image=$image-systems stage=systems; fi
 results=$PWD/test/e2e/results
 
+repository=https://github.com/NousResearch/hermes-agent
+
+latest_release() {
+  local page
+  page=$(curl -fsSL -o /dev/null -w '%{url_effective}' "$repository/releases/latest")
+  echo "${page##*/v}"
+}
+
 commit_of() {
-  case $1 in
-    1.1.1) echo 4f19896848cf7d09d934ec99c12f1c2e6c7de6ec ;;
-    *) echo "unknown Hermes release $1" >&2; return 1 ;;
-  esac
+  local ref=refs/tags/v$1 commit
+  if [ "$1" = main ]; then ref=refs/heads/main; fi
+  commit=$(git ls-remote "$repository" "$ref" "$ref^{}" | tail -1 | cut -f1)  # an annotated tag lists its commit last
+  [ -n "$commit" ] || { echo "Hermes has no release $1" >&2; return 1; }
+  echo "$commit"
 }
 
 case $kind in
   dev) modes="unit" ;;
   test | systems) modes=${MODES:-true false standalone} ;;
   selftest) modes=${MODES:-true} ;;
-  qc) modes=${MODES:-true standalone}; HERMES=${HERMES:-1.1.1}; JOBS=${JOBS:-1}
+  qc) modes=${MODES:-true standalone}; HERMES=${HERMES:-latest}; JOBS=${JOBS:-1}
       : "${HINDSIGHT_URL:?set the address of the Hindsight server}"
       [ -s "${HINDSIGHT_KEY_FILE:?set the file that holds the key}" ] || { echo "no key in $HINDSIGHT_KEY_FILE" >&2; exit 2; } ;;
-  *) sed -n '2,13s/^# \{0,1\}//p' "$0"; exit 2 ;;
+  *) sed -n '2,14s/^# \{0,1\}//p' "$0"; exit 2 ;;
 esac
 
 one() {
@@ -57,10 +67,15 @@ export kind image results HINDSIGHT_URL="${HINDSIGHT_URL:-}" HINDSIGHT_KEY_FILE=
   BANK_PREFIX="${BANK_PREFIX:-}" KEEP_BANKS="${KEEP_BANKS:-}"
 
 mkdir -p "$results"
-for hermes in ${HERMES:=1.1.1}; do
+versions=
+for hermes in ${HERMES:-1.1.1 latest}; do
+  if [ "$hermes" = latest ]; then hermes=$(latest_release); fi
+  case " $versions " in *" $hermes "*) ;; *) versions="$versions $hermes" ;; esac
+done
+for hermes in $versions; do
   commit=$(commit_of "$hermes")
   docker build -q --target "$stage" -t "$image:$hermes" --build-arg "HERMES_COMMIT=$commit" -f test/e2e/Dockerfile . > "$results/build-$hermes.txt" 2>&1 \
     || { tail -30 "$results/build-$hermes.txt"; exit 1; }
 done
-for hermes in $HERMES; do for mode in $modes; do echo "$hermes $mode"; done; done \
+for hermes in $versions; do for mode in $modes; do echo "$hermes $mode"; done; done \
   | xargs -P "${JOBS:-3}" -n 2 bash -c 'one "$0" "$1"'
