@@ -79,4 +79,5 @@ hermes kanban-oikos sync --all             # save them; each card costs model ti
 hermes -p <profile> plugins remove kanban-oikos
 ```
 
-The mapping and receipts stay in `~/.hermes/plugin-data/kanban-oikos` until you delete them.
+The mapping, receipts, rules, skills and suggestions stay in `~/.hermes/plugin-data/kanban-oikos` until you delete them, and so
+do Holographic banks.
