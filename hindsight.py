@@ -1,0 +1,74 @@
+"""Hindsight: a board's bank is chosen with HINDSIGHT_BANK_ID, and a card record is a document that a later one replaces."""
+
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass
+from urllib.parse import quote, urlencode
+
+from .api import Api, ServerError, secret
+from .banks import BANK_ENV, warn_once
+
+# The Hindsight plugin's own defaults.
+CLOUD_URL = "https://api.hindsight.vectorize.io"
+LOCAL_URL = "http://localhost:8888"
+
+
+@dataclass(frozen=True)
+class Hindsight:
+    """The active profile's Hindsight server."""
+
+    api: Api
+
+    @classmethod
+    def for_active_profile(cls) -> Hindsight | None:
+        """None, with one warning, when records cannot be sent from this profile."""
+        config = profile_config()
+        mode = (config.get("mode") if config else secret("HINDSIGHT_MODE")) or "cloud"
+        if mode in ("local", "local_embedded"):
+            warn_once("Hindsight mode local_embedded is not supported for card records; none are saved")
+            return None
+        key = config.get("api_key") or config.get("apiKey") or secret("HINDSIGHT_API_KEY")
+        if mode == "cloud" and not key:
+            warn_once("this profile has no Hindsight API key; card records are not saved")
+            return None
+        url = config.get("api_url") or secret("HINDSIGHT_API_URL") or (CLOUD_URL if mode == "cloud" else LOCAL_URL)
+        return cls(Api(url.rstrip("/") + "/v1/default/banks", {"Authorization": f"Bearer {key}"} if key else {}))
+
+    def save(self, bank: str, item: dict) -> None:
+        answer = self.api.request(f"/{quote(bank, safe='')}/memories", {"items": [item], "async": True})
+        if answer.get("success") is not True:
+            raise ServerError("the server did not accept the record")
+
+    def has_bank(self, bank: str) -> bool:
+        found = self.api.request("?" + urlencode({"q": bank, "limit": 1000})).get("banks") or []
+        return any(bank == b.get("bank_id") or bank in (b.get("matched_aliases") or []) for b in found)
+
+
+def profile_config() -> dict:
+    """The active profile's hindsight/config.json, {} when absent or unreadable."""
+    from hermes_constants import get_hermes_home
+
+    try:
+        config = json.loads((get_hermes_home() / "hindsight" / "config.json").read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError):
+        return {}
+    return config if isinstance(config, dict) else {}
+
+
+def session_bank() -> str:
+    """The bank this process's Hindsight session starts from, by Hindsight's own order."""
+    return secret(BANK_ENV) or profile_config().get("bank_id") or "hermes"
+
+
+def bank_overrides() -> list[str]:
+    """Settings of the active profile that Hindsight puts before the board's bank."""
+    config, found = profile_config(), []
+    if config.get("bank_id_template"):
+        found.append("bank_id_template")
+    chats = config.get("chats")
+    if isinstance(chats, dict) and any(isinstance(c, dict) and c.get("bank_id") for c in chats.values()):
+        found.append("bank_id in a chats entry")
+    if config.get("trusted_project_dirs"):
+        found.append("a .hindsight/config.toml under trusted_project_dirs")
+    return found

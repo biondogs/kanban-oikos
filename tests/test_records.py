@@ -9,7 +9,7 @@ from unittest import mock
 from hermes_cli import kanban_db as kb
 from hermes_cli.kanban_db_boards import create_board
 from hermes_cli.kanban_db_connect import connect_closing
-from support import LOGGER, HermesCase, StubServer, records
+from support import LOGGER, HermesCase, StubServer, api, hindsight
 
 KEY = "hsk-very-private-key"
 SECRET = "ghp_" + "a1B2" * 9
@@ -215,12 +215,12 @@ class FailureTests(RecordCase):
 
     def test_timeout(self):
         self.server.mode = "hang"
-        with mock.patch.object(records, "TIMEOUT", 0.2):
+        with mock.patch.object(api, "TIMEOUT", 0.2):
             self.assert_card_unaffected()
 
     def test_timeout_covers_an_answer_that_trickles_in(self):
         self.server.mode = "trickle"
-        with mock.patch.object(records, "TIMEOUT", 0.2):
+        with mock.patch.object(api, "TIMEOUT", 0.2):
             self.assert_card_unaffected()
         self.assertTrue(self.server.abandoned.wait(5), "the client waited for the whole answer")
 
@@ -282,7 +282,7 @@ class CatchUpTests(RecordCase):
         with connect_closing(board="ops") as conn, kb.write_txn(conn):
             conn.execute("UPDATE task_events SET created_at = created_at - 3600 WHERE task_id = ?", (blocked,))
             conn.execute("UPDATE task_runs SET ended_at = ended_at - 3600 WHERE task_id = ?", (blocked,))
-        send, pending = records.Hindsight.save, [blocked]
+        send, pending = hindsight.Hindsight.save, [blocked]
 
         def save(server, bank, item):
             send(server, bank, item)
@@ -291,7 +291,7 @@ class CatchUpTests(RecordCase):
                     kb.unblock_task(conn, pending.pop())
                 self.complete(blocked)
 
-        with mock.patch.object(records.Hindsight, "save", save):
+        with mock.patch.object(hindsight.Hindsight, "save", save):
             self.complete(self.card())
         sent = [i["content"] for c in self.server.saves() for i in c["body"]["items"] if i["document_id"].endswith(blocked)]
         self.assertIn("Outcome: completed", sent[-1])

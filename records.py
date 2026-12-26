@@ -6,28 +6,26 @@ here may affect the card: a failure logs one warning, without the key or any car
 
 from __future__ import annotations
 
-import http.client
 import json
 import logging
 import os
 import time
-import urllib.error
-import urllib.request
 from collections.abc import Iterator
 from dataclasses import dataclass
 from itertools import islice
 from pathlib import Path
 from typing import TYPE_CHECKING
-from urllib.parse import quote, urlencode
+from urllib.parse import quote
 
-from .banks import BANK_ENV, load_mapping, resolve_bank, shared_dir, warn_once, write_json
+from .api import ServerError
+from .banks import load_mapping, resolve_bank, shared_dir, write_json
+from .hindsight import Hindsight
 
 if TYPE_CHECKING:
     from hermes_cli.kanban_db import Task
 
 logger = logging.getLogger(__name__)
 
-TIMEOUT = 5.0
 MAX_BODY = 2_000
 MAX_SUMMARY = 6_000
 CATCH_UP_LIMIT = 3
@@ -35,121 +33,6 @@ CATCH_UP_LIMIT = 3
 IN_FLIGHT_SECONDS = 60
 # What Hermes records when a card is blocked: also for a repeated block (now in triage) and a dependency (in todo).
 BLOCK_EVENTS = ("blocked", "block_loop_detected", "dependency_wait")
-# The Hindsight plugin's own defaults.
-CLOUD_URL = "https://api.hindsight.vectorize.io"
-LOCAL_URL = "http://localhost:8888"
-
-
-class HindsightError(Exception):
-    """A request failed. The message is safe to log: it holds no key, URL, record or server text."""
-
-
-class _NoRedirect(urllib.request.HTTPRedirectHandler):
-    """A redirect would carry the key to wherever the answer points."""
-
-    def redirect_request(self, *args, **kwargs):
-        return None
-
-
-@dataclass(frozen=True)
-class Hindsight:
-    """The active profile's Hindsight server."""
-
-    url: str
-    key: str
-
-    @classmethod
-    def for_active_profile(cls) -> Hindsight | None:
-        """None, with one warning, when records cannot be sent from this profile."""
-        config = profile_config()
-        mode = (config.get("mode") if config else _secret("HINDSIGHT_MODE")) or "cloud"
-        if mode in ("local", "local_embedded"):
-            warn_once("Hindsight mode local_embedded is not supported for card records; none are saved")
-            return None
-        key = config.get("api_key") or config.get("apiKey") or _secret("HINDSIGHT_API_KEY")
-        if mode == "cloud" and not key:
-            warn_once("this profile has no Hindsight API key; card records are not saved")
-            return None
-        url = config.get("api_url") or _secret("HINDSIGHT_API_URL") or (CLOUD_URL if mode == "cloud" else LOCAL_URL)
-        return cls(url.rstrip("/"), key)
-
-    def _request(self, path: str, payload: dict | None = None) -> dict:
-        if not self.url.startswith(("http://", "https://")):
-            raise HindsightError("api_url is not an http address")
-        headers = {"Content-Type": "application/json", "User-Agent": "kanban-oikos"}
-        if self.key:
-            headers["Authorization"] = f"Bearer {self.key}"
-        data = None if payload is None else json.dumps(payload).encode()
-        deadline = time.monotonic() + TIMEOUT
-        try:
-            request = urllib.request.Request(f"{self.url}/v1/default/banks{path}", data=data, headers=headers)
-            with urllib.request.build_opener(_NoRedirect).open(request, timeout=TIMEOUT) as response:
-                answer = json.loads(_read(response, deadline))
-        except urllib.error.HTTPError as exc:
-            exc.close()
-            raise HindsightError(f"HTTP {exc.code}") from None
-        except (OSError, ValueError, http.client.HTTPException) as exc:
-            raise HindsightError(type(getattr(exc, "reason", exc)).__name__) from None
-        if not isinstance(answer, dict):
-            raise HindsightError("unexpected answer")
-        return answer
-
-    def save(self, bank: str, item: dict) -> None:
-        answer = self._request(f"/{quote(bank, safe='')}/memories", {"items": [item], "async": True})
-        if answer.get("success") is not True:
-            raise HindsightError("the server did not accept the record")
-
-    def has_bank(self, bank: str) -> bool:
-        found = self._request("?" + urlencode({"q": bank, "limit": 1000})).get("banks") or []
-        return any(bank == b.get("bank_id") or bank in (b.get("matched_aliases") or []) for b in found)
-
-
-def _read(response, deadline: float) -> bytes:
-    """The whole answer; the socket timeout alone restarts with every byte the server sends."""
-    body = b""
-    while chunk := response.read1():
-        body += chunk
-        if time.monotonic() > deadline:
-            raise TimeoutError
-    return body
-
-
-def profile_config() -> dict:
-    """The active profile's hindsight/config.json, {} when absent or unreadable."""
-    from hermes_constants import get_hermes_home
-
-    try:
-        config = json.loads((get_hermes_home() / "hindsight" / "config.json").read_text(encoding="utf-8-sig"))
-    except (OSError, ValueError):
-        return {}
-    return config if isinstance(config, dict) else {}
-
-
-def session_bank() -> str:
-    """The bank this process's Hindsight session starts from, by Hindsight's own order."""
-    return _secret(BANK_ENV) or profile_config().get("bank_id") or "hermes"
-
-
-def bank_overrides() -> list[str]:
-    """Settings of the active profile that Hindsight puts before the board's bank."""
-    config, found = profile_config(), []
-    if config.get("bank_id_template"):
-        found.append("bank_id_template")
-    chats = config.get("chats")
-    if isinstance(chats, dict) and any(isinstance(c, dict) and c.get("bank_id") for c in chats.values()):
-        found.append("bank_id in a chats entry")
-    if config.get("trusted_project_dirs"):
-        found.append("a .hindsight/config.toml under trusted_project_dirs")
-    return found
-
-
-def _secret(name: str) -> str:
-    from agent.secret_scope import UnscopedSecretError, get_secret
-
-    try:
-        return get_secret(name) or ""
-    except UnscopedSecretError:
-        return ""
 
 
 @dataclass(frozen=True)
@@ -201,8 +84,8 @@ class Closed:
                 "board": self.board, "task_id": self.task.id, "run_id": self.run_id, "outcome": self.outcome,
                 "bank": bank, "saved_at": time.time(),
             })
-        except (HindsightError, OSError) as exc:
-            reason = exc if isinstance(exc, HindsightError) else f"receipt not written: {type(exc).__name__}"
+        except (ServerError, OSError) as exc:
+            reason = exc if isinstance(exc, ServerError) else f"receipt not written: {type(exc).__name__}"
             logger.warning("kanban-oikos: card %s of board %r was not saved to bank %r (%s)",
                            self.task.id, self.board, bank, reason)
             return False

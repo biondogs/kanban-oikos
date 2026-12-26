@@ -8,7 +8,8 @@ import os
 
 from . import cli
 from .banks import BANK_ENV, load_mapping, resolve_bank
-from .records import bank_overrides, last_receipts, on_card_closed, session_bank
+from .hindsight import bank_overrides, session_bank
+from .records import last_receipts, on_card_closed
 
 logger = logging.getLogger(__name__)
 

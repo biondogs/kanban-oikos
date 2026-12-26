@@ -6,8 +6,10 @@ import json
 import sys
 import time
 
+from .api import ServerError
 from .banks import CONFIG_FILENAME, PLUGIN, ConfigError, read_config, resolve_bank, save_config, shared_dir
-from .records import Hindsight, HindsightError, bank_overrides, missed_cards, pinned_board
+from .hindsight import Hindsight, bank_overrides
+from .records import missed_cards, pinned_board
 
 # Consecutive failures after which `sync` takes the server for down.
 SYNC_FAILURE_LIMIT = 3
@@ -164,7 +166,7 @@ def _bank_problem(server: Hindsight | None, bank: str) -> str | None:
         return "bank not checked: no usable Hindsight server in this profile"
     try:
         return None if server.has_bank(bank) else "the bank does not exist on the server"
-    except HindsightError as exc:
+    except ServerError as exc:
         return f"bank not checked: {exc}"
 
 
