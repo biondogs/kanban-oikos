@@ -31,6 +31,7 @@ RUN for profile in default quiet reviewer other; do \
  && hermes -p other config set memory.provider holographic
 
 COPY plugin.yaml *.py /plugin/
+COPY systems /plugin/systems
 RUN cd /plugin && git init -q . && git add -A \
  && git -c user.name=e2e -c user.email=e2e@example.invalid commit -qm plugin \
  && for profile in default quiet reviewer other; do \

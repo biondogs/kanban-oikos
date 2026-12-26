@@ -20,8 +20,9 @@ _spec.loader.exec_module(plugin)
 
 sys.path.insert(0, str(ROOT / "test" / "e2e"))
 
-from kanban_oikos import api, banks, hindsight, records  # noqa: E402,F401
-from stub_server import StubServer  # noqa: E402,F401
+from kanban_oikos import api, banks, records, systems  # noqa: F401
+from kanban_oikos.systems import hindsight  # noqa: F401
+from stub_server import StubServer  # noqa: F401
 
 LOGGER = "kanban_oikos"
 
@@ -55,6 +56,10 @@ class HermesCase(unittest.TestCase):
         self.addCleanup(env.stop)
         getattr(banks, "_warned", set()).clear()
         self.shared = self.root / "plugin-data" / "kanban-oikos"
+        self.use_provider("hindsight")
+
+    def use_provider(self, name):
+        (self.root / "config.yaml").write_text(json.dumps({"memory": {"provider": name}}))
 
     def write_mapping(self, boards, default=None, directory=None):
         directory = directory or self.shared

@@ -6,34 +6,36 @@ import json
 import logging
 import os
 
-from . import cli
-from .banks import BANK_ENV, load_mapping, resolve_bank
-from .hindsight import bank_overrides, session_bank
+from . import cli, systems
+from .banks import drop_inherited_pins, load_mapping, resolve_bank, warn_once
 from .records import last_receipts, on_card_closed
 
 logger = logging.getLogger(__name__)
 
-# The bank this plugin put in BANK_ENV, so a gateway or chat started by a worker can tell it from the operator's own.
-CHOSEN_ENV = "KANBAN_OIKOS_CHOSEN"
-
 
 def _choose_worker_bank() -> tuple[str, str] | None:
-    """Point this worker's Hindsight session at its board's bank; (board, bank) when there is one.
+    """Point this worker's memory session at its board's bank; (board, bank) when there is one.
 
-    Hermes sets HERMES_KANBAN_TASK and HERMES_KANBAN_BOARD in the worker process before plugins load,
-    and Hindsight prefers HINDSIGHT_BANK_ID over the bank in its config file.
+    Hermes sets HERMES_KANBAN_TASK and HERMES_KANBAN_BOARD in the worker process before plugins load.
     """
-    inherited = os.environ.pop(CHOSEN_ENV, None)
-    if inherited is not None and os.environ.get(BANK_ENV) == inherited:
-        del os.environ[BANK_ENV]
+    drop_inherited_pins()
     if not os.environ.get("HERMES_KANBAN_TASK"):
         return None
     board = os.environ.get("HERMES_KANBAN_BOARD", "")
     chosen = resolve_bank(load_mapping(), board)
     if not chosen:
         return None
-    os.environ[BANK_ENV] = os.environ[CHOSEN_ENV] = chosen["bank"]
-    return board, chosen["bank"]
+    bank = chosen["bank"]
+    # The agent uses its profile's memory system, whichever system keeps the board's records.
+    provider = systems.provider()
+    system = systems.get(provider)
+    try:
+        if system:
+            system.pin(bank)
+    except systems.PinError as exc:
+        warn_once(f"the session of this worker does not use the memory of board {board!r}: {exc}")
+        return None
+    return (board, bank) if system else None
 
 
 def _log_once(chosen: tuple[str, str] | None):
@@ -58,13 +60,13 @@ def _card_hook(outcome: str, text_field: str):
 
 
 def _status(params, **kwargs) -> str:
-    config = load_mapping()
+    config, system = load_mapping(), systems.get(systems.provider())
     return json.dumps({
         "enabled": config is not None,
         "default": (config or {}).get("default"),
         "boards": (config or {}).get("boards", {}),
-        "session_bank": session_bank(),
-        "session_bank_may_be_replaced_by": bank_overrides(),
+        "session_bank": system.session_space() if system else None,
+        "session_notes": system.notes() if system else [],
         "last_saved": last_receipts(5),
     })
 

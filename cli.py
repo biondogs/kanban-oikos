@@ -6,10 +6,19 @@ import json
 import sys
 import time
 
+from . import systems
 from .api import ServerError
-from .banks import CONFIG_FILENAME, PLUGIN, ConfigError, read_config, resolve_bank, save_config, shared_dir
-from .hindsight import Hindsight, bank_overrides
+from .banks import (
+    CONFIG_FILENAME,
+    PLUGIN,
+    ConfigError,
+    read_config,
+    resolve_bank,
+    save_config,
+    shared_dir,
+)
 from .records import missed_cards, pinned_board
+from .systems import Space
 
 # Consecutive failures after which `sync` takes the server for down.
 SYNC_FAILURE_LIMIT = 3
@@ -28,8 +37,11 @@ def setup(parser) -> None:
     p = command("set-board", _set_board, "set a board's bank")
     p.add_argument("board")
     p.add_argument("bank")
+    p.add_argument("--system", choices=systems.NAMES, help="the memory system that keeps the cards; without it, unchanged or hindsight")
     command("unset-board", _unset_board, "remove a board's bank").add_argument("board")
-    command("set-default", _set_default, "set the bank of every unmapped board").add_argument("bank")
+    p = command("set-default", _set_default, "set the bank of every unmapped board")
+    p.add_argument("bank")
+    p.add_argument("--system", choices=systems.NAMES)
     p = command("sync", _sync, "save finished and blocked cards that have no receipt")
     p.add_argument("--board", help="only this board")
     p.add_argument("--dry-run", action="store_true", help="list the cards, send nothing")
@@ -60,26 +72,30 @@ def _save(config: dict) -> int:
     return 0
 
 
-def _with_bank(entry: dict, bank: str) -> dict:
-    """A new bank restarts the mapping time; repeating the same one keeps it."""
-    if entry.get("bank") == bank:
+def _with_bank(entry: dict, args) -> dict:
+    """A new bank or system restarts the mapping time; repeating the same ones keeps it."""
+    new = {**entry, "bank": args.bank.strip(), **({"system": args.system} if args.system else {})}
+    if not new["bank"]:
+        raise ConfigError("bank must not be empty")
+    space = Space.of(new)
+    system = systems.get(space.system)
+    if system and (problem := system.name_problem(space.name)):
+        raise ConfigError(problem)
+    if entry and Space.of(entry) == space:
         return entry
-    return {**{k: v for k, v in entry.items() if k != "mapped_at"}, "bank": bank}
+    return {k: v for k, v in new.items() if k != "mapped_at"}
 
 
 def _set_board(args, config: dict) -> int:
-    board, bank = args.board.strip().lower(), args.bank.strip()
-    if not board or not bank:
-        return _fail("board and bank must not be empty")
-    config["boards"][board] = _with_bank(config["boards"].get(board, {}), bank)
+    board = args.board.strip().lower()
+    if not board:
+        return _fail("board must not be empty")
+    config["boards"][board] = _with_bank(config["boards"].get(board, {}), args)
     return _save(config)
 
 
 def _set_default(args, config: dict) -> int:
-    bank = args.bank.strip()
-    if not bank:
-        return _fail("bank must not be empty")
-    config["default"] = _with_bank(config.get("default", {}), bank)
+    config["default"] = _with_bank(config.get("default", {}), args)
     return _save(config)
 
 
@@ -105,21 +121,25 @@ def _sync(args, config: dict) -> int:
         boards = [b for b in boards if b == args.board.strip().lower()]
         if not boards:
             return _fail(f"board {args.board!r} does not exist, has no bank, or is not this worker's board")
-    server = None if args.dry_run else Hindsight.for_active_profile()
-    if server is None and not args.dry_run:
-        return _fail("no usable Hindsight server in this profile")
     saved = failed = in_a_row = 0
+    unusable = set()
     for board in boards:
         settings = resolve_bank(config, board)
+        space = Space.of(settings)
+        server = None if args.dry_run else systems.server(space.system)
+        if server is None and not args.dry_run:
+            unusable.add(space.system)
+            print(f"{board}: this profile has no usable {space.system} server", file=sys.stderr)
+            continue
         since = 0 if args.all else settings.get("mapped_at")
         if since is None:
             print(f"{board}: mapping time unknown; run set-board again, or use --all", file=sys.stderr)
             continue
-        for card in missed_cards(board, since, time.time(), settings["bank"] if args.all else None):
+        for card in missed_cards(board, since, time.time(), space if args.all else None):
             if args.dry_run:
-                print(f"{board} {card.task.id} {card.outcome} -> {settings['bank']}")
+                print(f"{board} {card.task.id} {card.outcome} -> {space}")
                 continue
-            if card.save(server, settings["bank"]):
+            if card.save(server, space):
                 saved, in_a_row = saved + 1, 0
                 continue
             failed, in_a_row = failed + 1, in_a_row + 1
@@ -127,7 +147,7 @@ def _sync(args, config: dict) -> int:
                 return _fail(f"saved {saved}; stopped after {in_a_row} failures in a row")
     if not args.dry_run:
         print(f"saved {saved}, failed {failed}")
-    return 1 if failed else 0
+    return 1 if failed or unusable else 0
 
 
 def _check(args, config: dict) -> int:
@@ -135,19 +155,18 @@ def _check(args, config: dict) -> int:
     boards = sorted({*config["boards"], *active})
     if not boards:
         return _fail("no board is mapped")
-    server = Hindsight.for_active_profile()
     missing = 0
     for board in boards:
-        bank = resolve_bank(config, board)["bank"]
-        print(f"{board} -> {bank}")
-        problems = [_bank_problem(server, bank)]
+        space = Space.of(resolve_bank(config, board))
+        print(f"{board} -> {space}")
+        problems = [_space_problem(space)]
         if board in active:
             for profile in _recent_assignees(board):
                 home = _profile_home(profile)
                 if home is None:
                     print(f"  note     {profile}: not a profile on this machine, so not checked")
                     continue
-                found, notes = _inspect_profile(home)
+                found, notes = _inspect_profile(home, space)
                 problems += [f"profile {profile}: {p}" for p in found]
                 for note in notes:
                     print(f"  note     profile {profile}: {note}")
@@ -161,13 +180,19 @@ def _check(args, config: dict) -> int:
     return 1 if missing else 0
 
 
-def _bank_problem(server: Hindsight | None, bank: str) -> str | None:
+def _space_problem(space: Space) -> str | None:
+    if systems.get(space.system) is None:
+        return f"unknown memory system {space.system!r}"
+    server = systems.server(space.system)
     if server is None:
-        return "bank not checked: no usable Hindsight server in this profile"
+        return f"bank not checked: no usable {space.system} server in this profile"
     try:
-        return None if server.has_bank(bank) else "the bank does not exist on the server"
+        found = server.exists(space.name)
     except ServerError as exc:
         return f"bank not checked: {exc}"
+    if found is None:
+        print(f"  note     {space.system} does not tell whether {space.name!r} exists; the first record creates it")
+    return "the bank does not exist on the server" if found is False else None
 
 
 def _recent_assignees(board: str) -> list[str]:
@@ -191,26 +216,27 @@ def _profile_home(name: str) -> str | None:
         return None
 
 
-def _inspect_profile(home: str) -> tuple[list[str], list[str]]:
+def _inspect_profile(home: str, space: Space) -> tuple[list[str], list[str]]:
     """What is broken in this profile, and what is only worth knowing."""
     from agent.runtime_scope import bind_profile_scope
     from hermes_cli.config import load_config
     from hermes_constants import get_hermes_home
 
     with bind_profile_scope(home):
-        config, folder = load_config(), get_hermes_home() / "plugins"
-        plugins = config.get("plugins") or {}
-        uses_hindsight = (config.get("memory") or {}).get("provider") == "hindsight"
-        problems = [f"{name} is not installed" for name in (PLUGIN, *(["hindsight"] if uses_hindsight else []))
+        plugins, folder = load_config().get("plugins") or {}, get_hermes_home() / "plugins"
+        provider = systems.provider()
+        system = systems.get(provider)
+        problems = [f"{name} is not installed" for name in (PLUGIN, *([provider] if system else []))
                     if not (folder / name / "plugin.yaml").exists()]
         if PLUGIN not in (plugins.get("enabled") or []) or PLUGIN in (plugins.get("disabled") or []):
             problems.append(f"{PLUGIN} is not enabled")
-        if Hindsight.for_active_profile() is None:
-            problems.append("card records cannot be sent with its Hindsight mode or without a key")
-        if not uses_hindsight:
-            note = "hindsight is not its memory provider, so the agent cannot read the board's bank"
+        if systems.server(space.system) is None:
+            problems.append(f"card records cannot be sent to {space.system} with this profile's settings")
+        if provider != space.system:
+            uses = f"its memory system is {provider}" if provider else "it uses no memory system"
+            note = f"{uses}, so the agent cannot read the board's records in {space.system}"
             return problems, [note if problems else f"{note}; its cards are still saved"]
-        notes = [f"{setting} takes precedence over the board's bank" for setting in bank_overrides()]
+        notes = system.notes()
         if plugins.get("isolation") == "host":
             notes.append("plugins.isolation: host keeps the plugin from choosing the bank")
     return problems, notes

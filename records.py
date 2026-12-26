@@ -17,9 +17,10 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 from urllib.parse import quote
 
+from . import systems
 from .api import ServerError
 from .banks import load_mapping, resolve_bank, shared_dir, write_json
-from .hindsight import Hindsight
+from .systems import DEFAULT, Server, Space
 
 if TYPE_CHECKING:
     from hermes_cli.kanban_db import Task
@@ -70,24 +71,24 @@ class Closed:
     def _receipt_path(self) -> Path:
         return receipts_dir() / quote(self.board, safe="") / f"{quote(self.task.id, safe='')}.json"
 
-    def has_receipt(self, bank: str | None) -> bool:
-        """Whether this outcome was saved: to *bank*, or with None to any bank the board had."""
+    def has_receipt(self, space: Space | None) -> bool:
+        """Whether this outcome was saved: to *space*, or with None to any the board had."""
         receipt = _read_receipt(self._receipt_path())
         return ((receipt.get("run_id"), receipt.get("outcome")) == (self.run_id, self.outcome)
-                and bank in (None, receipt.get("bank")))
+                and space in (None, Space(receipt.get("system", DEFAULT), receipt.get("bank"))))
 
-    def save(self, server: Hindsight, bank: str) -> bool:
+    def save(self, server: Server, space: Space) -> bool:
         """Send the record and write its receipt. False, with one warning, when either fails."""
         try:
-            server.save(bank, self.item())
+            server.save(space.name, self.item())
             write_json(self._receipt_path(), {
                 "board": self.board, "task_id": self.task.id, "run_id": self.run_id, "outcome": self.outcome,
-                "bank": bank, "saved_at": time.time(),
+                "system": space.system, "bank": space.name, "saved_at": time.time(),
             })
         except (ServerError, OSError) as exc:
             reason = exc if isinstance(exc, ServerError) else f"receipt not written: {type(exc).__name__}"
             logger.warning("kanban-oikos: card %s of board %r was not saved to bank %r (%s)",
-                           self.task.id, self.board, bank, reason)
+                           self.task.id, self.board, str(space), reason)
             return False
         return True
 
@@ -131,7 +132,7 @@ def _closed(conn, board: str, task) -> tuple[int, Closed] | None:
     return task.completed_at, Closed(board, task, "completed", run.id, run.summary or task.result or "")
 
 
-def missed_cards(board: str, since: float, until: float, bank: str | None = None) -> Iterator[Closed]:
+def missed_cards(board: str, since: float, until: float, space: Space | None = None) -> Iterator[Closed]:
     """Cards of *board* finished, or still blocked, in that time without a receipt (see has_receipt); oldest first.
 
     Each card is read again when its turn comes: sending the ones before it takes time, and another
@@ -142,7 +143,7 @@ def missed_cards(board: str, since: float, until: float, bank: str | None = None
 
     def missed(conn, task) -> tuple[int, Closed] | None:
         found = _closed(conn, board, task) if task else None
-        return found if found and since <= found[0] <= until and not found[1].has_receipt(bank) else None
+        return found if found and since <= found[0] <= until and not found[1].has_receipt(space) else None
 
     with connect_closing(board=board) as conn:
         found = [m for task in list_tasks(conn, include_archived=True) if (m := missed(conn, task))]
@@ -181,16 +182,17 @@ def on_card_closed(reported: str, task_id: str, outcome: str, run_id: int | None
         return
     board, task = found
     settings = resolve_bank(config, board)
-    server = Hindsight.for_active_profile() if settings else None
+    space = Space.of(settings) if settings else None
+    server = systems.server(space.system) if space else None
     if settings is None or server is None:
         return
     if outcome == "completed":
         text = text or task.result
-    bank, since = settings["bank"], settings.get("mapped_at")
-    if not Closed(board, task, outcome, run_id, text or "").save(server, bank) or since is None:
+    since = settings.get("mapped_at")
+    if not Closed(board, task, outcome, run_id, text or "").save(server, space) or since is None:
         return
     for card in islice(missed_cards(board, since, time.time() - IN_FLIGHT_SECONDS), CATCH_UP_LIMIT):
-        if not card.save(server, bank):
+        if not card.save(server, space):
             return
 
 

@@ -24,7 +24,8 @@ logger = logging.getLogger(__name__)
 
 PLUGIN = "kanban-oikos"
 CONFIG_FILENAME = "config.json"
-BANK_ENV = "HINDSIGHT_BANK_ID"
+# {variable: value} this plugin set in a worker, so a gateway or chat started by it can tell them from the operator's own.
+PINNED_ENV = "KANBAN_OIKOS_PINNED"
 
 _warned: set[str] = set()
 
@@ -40,6 +41,19 @@ def warn_once(message: str) -> None:
         logger.warning("kanban-oikos: %s", message)
 
 
+def pin_env(name: str, value: str) -> None:
+    """Set a variable for this worker, and note that it is ours."""
+    pinned = {**json.loads(os.environ.get(PINNED_ENV) or "{}"), name: value}
+    os.environ.update({name: value, PINNED_ENV: json.dumps(pinned)})
+
+
+def drop_inherited_pins() -> None:
+    """Forget what a worker that started this process had set."""
+    for name, value in json.loads(os.environ.pop(PINNED_ENV, None) or "{}").items():
+        if os.environ.get(name) == value:
+            del os.environ[name]
+
+
 def shared_dir() -> Path:
     from hermes_cli.kanban_db import kanban_home
 
@@ -47,7 +61,8 @@ def shared_dir() -> Path:
 
 
 def _valid_settings(value) -> bool:
-    return isinstance(value, dict) and isinstance(value.get("bank"), str) and bool(value["bank"])
+    return (isinstance(value, dict) and isinstance(value.get("bank"), str) and bool(value["bank"])
+            and isinstance(value.get("system", ""), str))
 
 
 def read_config(data_dir: Path) -> dict | None:
