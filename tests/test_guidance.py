@@ -212,6 +212,13 @@ class GuidanceCommandTests(CommandCase, GuidanceCase):
         self.assertEqual(self.run_cli("rules", "ops", "--clear")[0], 0)
         self.assertIn("no rules", self.run_cli("rules", "ops")[1])
 
+    def test_rules_are_either_set_or_cleared(self):
+        self.board_file("ops", "rules.md", "Old rule.")
+        file = self.root.parent / "r.md"
+        file.write_text("New rule.")
+        self.assertEqual(self.run_cli("rules", "ops", "--from", str(file), "--clear")[0], 1)
+        self.assertEqual(self.run_cli("rules", "ops")[1], "Old rule.\n")
+
     def test_unusable_rules_are_refused_and_the_old_ones_stay(self):
         self.board_file("ops", "rules.md", "Old rule.")
         for data in (b"x" * 5_000, b" ", b"\xff\xfe\x00"):

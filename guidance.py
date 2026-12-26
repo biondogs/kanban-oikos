@@ -221,8 +221,6 @@ def add_skills(ctx: HookContext, event: TurnInput) -> AddContext | None:
 @group.tool(available=in_worker, toolset="kanban_oikos")
 def kanban_board_skill(name: Annotated[str, Field(description="The skill's name, as your instructions list it.")]):
     """Read a skill of the kanban board you are working on. Your instructions list the board's skills."""
-    if not in_worker():
-        return ToolError("only an agent that works a kanban card has a board with skills")
     try:
         skill = Guidance(given.board).skill(name)
     except GuidanceError as exc:

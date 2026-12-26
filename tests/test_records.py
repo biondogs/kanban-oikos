@@ -208,6 +208,10 @@ class FailureTests(RecordCase):
         for private in (KEY, "private title", "private summary", "It leaks."):
             self.assertNotIn(private, text)
 
+    def test_unexpected_error(self):
+        with mock.patch.object(hindsight.Hindsight, "save", side_effect=RuntimeError("private summary")):
+            self.assert_card_unaffected()
+
     def test_server_down(self):
         self.configure(mode="local_external", api_url="http://127.0.0.1:1", api_key=KEY)
         self.assert_card_unaffected()
