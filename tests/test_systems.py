@@ -4,14 +4,14 @@ import unittest
 from unittest import mock
 
 from hermes_constants import get_hermes_home
+from kanban_oikos import cli
+from kanban_oikos.api import ServerError
 from support import LOGGER, systems
 from test_commands import CommandCase
 
 
 class FakeSystem:
     """A second memory system. It keeps what it is told."""
-
-    TITLE = "Fake"
 
     def __init__(self):
         self.pinned, self.saved, self.usable, self.known = [], [], True, True
@@ -142,6 +142,19 @@ class SystemTests(CommandCase):
         code, text = self.run_cli("sync")
         self.assertEqual(code, 1)
         self.assertIn("no usable fake server", text)
+        self.assertEqual(self.saved_ids(), [reachable])
+
+    def test_sync_gives_up_on_a_system_that_is_down_and_not_on_the_others(self):
+        self.write_mapping({"free": {"bank": "b", "system": "fake", "mapped_at": 1}, "ops": {"bank": "ops bank/1", "mapped_at": 1}})
+        for _ in range(cli.SYNC_FAILURE_LIMIT + 2):
+            self.missed(board="free")
+        reachable = self.missed()
+        with mock.patch.object(self.fake, "save", side_effect=ServerError("down"), create=True) as save, \
+                self.assertLogs(LOGGER, "WARNING"):
+            code, text = self.run_cli("sync")
+        self.assertEqual(code, 1)
+        self.assertIn("fake: stopped after", text)
+        self.assertEqual(save.call_count, cli.SYNC_FAILURE_LIMIT)
         self.assertEqual(self.saved_ids(), [reachable])
 
     def test_check_reaches_a_system_through_the_profile_that_uses_it(self):

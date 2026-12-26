@@ -9,7 +9,6 @@ from urllib.parse import quote, urlencode
 from ..api import Api, ServerError, secret
 from ..banks import pin_env, warn_once
 
-TITLE = "Hindsight"
 BANK_ENV = "HINDSIGHT_BANK_ID"
 
 # The Hindsight plugin's own defaults.

@@ -44,8 +44,6 @@ class Server(Protocol):
 class System(Protocol):
     """What every module here provides, with these names at its top level."""
 
-    TITLE: str
-
     def pin(self, space: str) -> None:
         """Point the sessions of this worker process at *space*, a name without a name_problem. Raises PinError."""
 

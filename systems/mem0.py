@@ -11,7 +11,6 @@ from ..api import Api, ServerError, secret
 from ..banks import PINNED_ENV, pin_env, warn_once
 from . import PinError
 
-TITLE = "mem0"
 USER_ENV = "MEM0_USER_ID"
 # The mem0 plugin takes this user id for "none configured", wherever it comes from.
 PLACEHOLDER = "hermes-user"

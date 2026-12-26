@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import sys
 import time
+from collections import Counter
 
 from . import systems
 from .api import ServerError
@@ -121,11 +122,13 @@ def _sync(args, config: dict) -> int:
         boards = [b for b in boards if b == args.board.strip().lower()]
         if not boards:
             return _fail(f"board {args.board!r} does not exist, has no bank, or is not this worker's board")
-    saved = failed = in_a_row = 0
-    unusable = set()
+    saved = failed = 0
+    unusable, in_a_row = set(), Counter()
     for board in boards:
         settings = resolve_bank(config, board)
         space = Space.of(settings)
+        if in_a_row[space.system] == SYNC_FAILURE_LIMIT:
+            continue
         server = None if args.dry_run else systems.server(space.system)
         if server is None and not args.dry_run:
             unusable.add(space.system)
@@ -140,11 +143,14 @@ def _sync(args, config: dict) -> int:
                 print(f"{board} {card.task.id} {card.outcome} -> {space}")
                 continue
             if card.save(server, space):
-                saved, in_a_row = saved + 1, 0
+                saved += 1
+                in_a_row[space.system] = 0
                 continue
-            failed, in_a_row = failed + 1, in_a_row + 1
-            if in_a_row == SYNC_FAILURE_LIMIT:
-                return _fail(f"saved {saved}; stopped after {in_a_row} failures in a row")
+            failed += 1
+            in_a_row[space.system] += 1
+            if in_a_row[space.system] == SYNC_FAILURE_LIMIT:
+                print(f"{space.system}: stopped after {SYNC_FAILURE_LIMIT} failures in a row", file=sys.stderr)
+                break
     if not args.dry_run:
         print(f"saved {saved}, failed {failed}")
     return 1 if failed or unusable else 0

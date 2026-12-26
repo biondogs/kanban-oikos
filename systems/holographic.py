@@ -12,7 +12,6 @@ from ..api import ServerError
 from ..banks import shared_dir, warn_once
 from . import PinError
 
-TITLE = "Holographic"
 PLUGIN = "holographic"
 # The class attribute with the file that this worker's provider opens.
 PINNED = "kanban_oikos_db_path"
