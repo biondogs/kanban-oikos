@@ -1,0 +1,15 @@
+name: kanban-oikos
+version: 0.3.0
+requires_hermes: ">=1.0.7"
+description: Each kanban board's workers use the board's own Hindsight memory bank, and every finished or blocked card is saved to it
+optional_env:
+  - HINDSIGHT_API_KEY
+  - HINDSIGHT_API_URL
+  - HINDSIGHT_MODE
+  - HINDSIGHT_BANK_ID
+provides_tools:
+  - kanban_memory_bank
+provides_hooks:
+  - on_session_start
+  - kanban_task_completed
+  - kanban_task_blocked

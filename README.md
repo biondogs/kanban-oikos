@@ -1,0 +1,126 @@
+<img src="assets/icon.svg" width="64" height="64" alt="">
+
+# Kanban-Oikos
+
+Hermes Agent plugin `kanban-oikos`: **every card on a board is saved to that board's
+[Hindsight](https://hindsight.vectorize.io) memory bank, whichever agent worked on it.**
+
+1. **Bank choice.** While an agent works a card, its Hindsight session reads from and writes to the board's bank.
+2. **Card record.** When a card is finished or blocked, the plugin saves one short record of it to the board's bank.
+   This does not depend on the agent's own memory settings.
+
+Chats and scheduled jobs are not affected, and no transcripts are saved.
+
+Tested on Hermes 1.0.7 and 1.1.1 with the Hindsight memory plugin 2.0.0. Installation: [`INSTALL.md`](INSTALL.md).
+
+## Know this first
+
+- **Install and enable the plugin in every profile that works or closes cards.** Each Hermes profile has its own
+  plugins. A card closed by a profile without the plugin is saved later, by `sync` or by the next save on that board.
+- **A mapped board's bank replaces the profile's own bank while a card is worked.** An agent that should still read its
+  own bank needs that bank in `recall_additional_banks` in its `hindsight/config.json`.
+- **Some Hindsight settings take precedence over the board's bank** in the agent's session: a `chats` entry with its own
+  `bank_id`, a `bank_id_template`, and a `.hindsight/config.toml` in a repository listed in `trusted_project_dirs`.
+  `check` lists them. The card record still goes to the board's bank.
+- `plugins.isolation: host` runs plugins in another process, so the plugin cannot choose the bank there. The Hermes
+  default, `in_process`, works.
+
+## What it touches
+
+- **Network:** card records go to the Hindsight server of the active profile, and nowhere else: the address in its
+  `hindsight/config.json` or `HINDSIGHT_API_URL`, else `api.hindsight.vectorize.io` in cloud mode or `localhost:8888`.
+  A record holds the board, card id, outcome, title, agent, summary or reason, and card text. No telemetry.
+- **Credentials:** it uses the key Hindsight already has. It reads `api_key` from the profile's `hindsight/config.json`,
+  else `HINDSIGHT_API_KEY` through Hermes. The key goes only to that server; it is never stored, logged or shown, and
+  redirects are refused.
+- **Reads outside its own data:** Hermes' kanban databases (read-only), and, for `check`, the `config.yaml`, plugin
+  folders and Hindsight settings of the profiles that work the boards.
+- **Writes:** its mapping and receipts in `<kanban home>/plugin-data/kanban-oikos/`. In a worker process it sets
+  `HINDSIGHT_BANK_ID` for that process.
+- **Nothing else:** no shell commands, background processes, dependencies or self-updates.
+- **Internal Hermes modules:** it reads boards and profiles through Hermes modules that are not public API, because the
+  Python SDK has no equivalent yet. A Hermes release can break it.
+
+## Commands
+
+```bash
+hermes kanban-oikos set-board <board> <bank>   # map a board
+hermes kanban-oikos unset-board <board>
+hermes kanban-oikos set-default <bank>         # bank of every unmapped board
+hermes kanban-oikos show
+hermes kanban-oikos check                      # exit 1 if anything is missing
+hermes kanban-oikos sync [--board B] [--dry-run] [--all]
+```
+
+- `check` lists, for each mapped board, the profiles assigned to its cards in the last 30 days, and says whether each
+  can save its cards and use the board's bank. It also checks that the bank exists on the server. `MISSING` lines are
+  faults and give exit code 1. `note` lines do not: an assignee that is no profile on this machine (a person, an outside
+  agent, or a misspelled name), or a profile with another memory provider. Such an agent cannot read the board's bank, but
+  its cards are still saved if the profile has Hindsight's server address and key.
+- `sync` saves finished and blocked cards that have no receipt. It ignores cards closed before the board was mapped,
+  unless you pass `--all`: a board can hold many old cards, and saving each one costs model time. `--all` also sends cards
+  again whose receipt names another bank, for example after a board got a new one.
+
+The read-only `kanban_memory_bank` tool shows agents the mapping, the session's bank and the last 5 saved cards.
+
+## Mapping
+
+One file for every profile on the machine, `<kanban home>/plugin-data/kanban-oikos/config.json` (the kanban home is
+normally `~/.hermes`):
+
+```json
+{
+  "boards": { "ops": { "bank": "ops-memory", "mapped_at": 1766620800 } },
+  "default": { "bank": "default-memory", "mapped_at": 1766620800 }
+}
+```
+
+`mapped_at` is when the board got this bank. The commands maintain it. The mapping is read when a worker starts and
+whenever a card is closed, so a change needs no gateway restart. One invalid entry disables the whole mapping, with one
+warning.
+
+`additional_banks` is ignored: recall banks belong in Hindsight's own settings.
+
+## The card record
+
+Plain text: board, card id, outcome, title, agent, then the summary or reason (up to 6,000 characters) and the card text
+(up to 2,000). Hermes' own redaction removes secrets first. The tags are `agent:<assignee>`, `board:<board>` and `kanban`.
+
+The document id is `kanban:<board>:<card>`. Hindsight replaces a document when its id is sent again, so a card that is
+blocked and later completed ends with one current record.
+
+The server address and key come from the active profile's `hindsight/config.json`, then from `HINDSIGHT_API_URL` and
+`HINDSIGHT_API_KEY`. The modes `cloud` and `local_external` are supported; with `local_embedded` no card records are
+saved. A request may take 5 seconds. A failure logs one warning and never affects the card.
+
+Each saved card leaves a receipt in `<kanban home>/plugin-data/kanban-oikos/receipts/`. After a successful save the
+plugin also saves up to 3 missed cards of the same board.
+
+A card that Hermes itself parks after repeated worker failures is not recorded: Hermes reports no block for it.
+
+## Tests
+
+Unit tests run against real Hermes 1.1.1 modules and throwaway board databases, so they need a Python environment with
+Hermes installed:
+
+```bash
+python -m unittest discover -s tests
+```
+
+The end-to-end test dispatches real workers in a container without a network, against a stub model and a stub Hindsight
+server. It needs Docker, and a network only to build the image:
+
+```bash
+bash test/e2e/run.sh
+```
+
+It runs four agents (normal settings, `auto_retain: false`, a read-only reviewer, and one with another memory provider)
+on two mapped boards and one unmapped board, with `gateway.multiplex_profiles` true and false. Hermes 1.1.1 rewrites
+`false` to `true`, so a third run gives each profile its own gateway with `gateway.standalone`. It checks the bank of
+every worker's Hindsight session and that every mapped card gives exactly one record in the right bank.
+
+## Licence
+
+[MIT](LICENSE)
+
+Created in [OmO](https://omo.dev).
