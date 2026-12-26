@@ -8,7 +8,6 @@ import unittest
 
 from hermes_cli import kanban_db as kb
 from hermes_cli.kanban_db_connect import connect_closing
-from support import LOGGER
 from test_records import RecordCase
 
 

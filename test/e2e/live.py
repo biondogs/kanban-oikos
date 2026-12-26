@@ -16,7 +16,9 @@ from pathlib import Path
 from urllib.parse import parse_qs, quote, unquote, urlencode, urlsplit
 
 import e2e
+import harness
 import stub_server
+from harness import check, create_card, hermes
 
 UPSTREAM = os.environ["HINDSIGHT_URL"].rstrip("/")
 KEY = Path("/run/secrets/hindsight_key").read_text(encoding="utf-8").strip()
@@ -118,7 +120,7 @@ def settled(bank):
 
 
 def live_checks(target):
-    server, check, hermes = target.server, e2e.check, e2e.hermes
+    server = target.server
     hindsight = [c for c in server.calls if c["bank"]]
     check(hindsight and all(c["auth_ok"] for c in hindsight), "every request carried the key")
     bad = sorted({(c["op"], c["status"]) for c in hindsight if c["status"] >= 400 and c["status"] != 404})
@@ -128,13 +130,13 @@ def live_checks(target):
     for bank in (alpha, beta):
         sent = {i["document_id"]: i for c in server.saves() if c["bank"] == bank for i in c["body"]["items"]
                 if str(i.get("document_id", "")).startswith("kanban:")}
-        check(len(sent) >= len(e2e.AGENTS), f"{bank}: every agent's card was sent", sorted(sent))
+        check(len(sent) >= len(harness.AGENTS), f"{bank}: every agent's card was sent", sorted(sent))
         for document_id, item in sent.items():
             doc = document(bank, document_id, "Outcome: completed")
             check(doc and doc["original_text"] == item["content"] and set(doc["tags"]) == set(item["tags"]),
                   f"{bank}: the server holds {document_id} with its text and tags", doc)
 
-    task_id = e2e.create_card("alpha", "Repair pump P-7", "--body", "Pump P-7 in the QC test lab leaks.")
+    task_id = create_card("alpha", "Repair pump P-7", "--body", "Pump P-7 in the QC test lab leaks.")
     doc_id = f"kanban:alpha:{task_id}"
     hermes("kanban", "--board", "alpha", "block", task_id, "Waiting for the zirconium gasket from supplier Quillfeather.")
     check(document(alpha, doc_id, "Quillfeather"), "a blocked card is stored")
@@ -179,20 +181,20 @@ def main():
         sys.exit(f"banks with this prefix already exist: {before}")
 
     stub_server.Handler = Relay
-    target = e2e.Target(stub_server.StubServer(9911, "/tmp/memory-calls.jsonl"), key=KEY, prefix=PREFIX)
+    target = harness.Target(stub_server.StubServer(9911, "/tmp/memory-calls.jsonl"), key=KEY, prefix=PREFIX)
     try:
         e2e.scenario(target, mode)
         live_checks(target)
     except (Exception, SystemExit) as exc:  # the banks must go whatever happened
-        e2e.check(False, "the run reached its end", f"{type(exc).__name__}: {exc}".replace(KEY, "<key>"))
+        check(False, "the run reached its end", f"{type(exc).__name__}: {exc}".replace(KEY, "<key>"))
     finally:
         made = our_banks()
         print("banks made:", made, flush=True)
         if os.environ.get("KEEP_BANKS") != "1":
             for bank in made:
                 print("deleted", bank, "HTTP", api("DELETE", in_bank(bank))[0], flush=True)
-            e2e.check(our_banks() == [], "the test banks are gone from the server", our_banks())
-    e2e.finish(f"{mode}, live")
+            check(our_banks() == [], "the test banks are gone from the server", our_banks())
+    harness.finish(f"{mode}, live")
 
 
 if __name__ == "__main__":
