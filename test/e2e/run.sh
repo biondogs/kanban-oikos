@@ -8,11 +8,11 @@
 #                    needs HINDSIGHT_URL and HINDSIGHT_KEY_FILE
 #
 # Environment: HERMES="1.1.1 1.0.7" (releases to test), MODES="true false standalone" (see e2e.py), JOBS (containers at
-# once), BANK_PREFIX and KEEP_BANKS=1 (qc).
+# once), IMAGE (name of the image, to test two checkouts at once), BANK_PREFIX and KEEP_BANKS=1 (qc).
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 kind=${1:-test}
-image=kanban-oikos-e2e
+image=${IMAGE:-kanban-oikos-e2e}
 results=$PWD/test/e2e/results
 
 commit_of() {

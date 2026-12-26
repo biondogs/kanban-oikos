@@ -1,10 +1,12 @@
 """Stub of an OpenAI-style model and a Hindsight server on one port, logging every memory call.
 
 Used by the unit tests (in process) and by the container test (`python3 stub_server.py PORT LOG`).
-The model calls kanban_complete once for a kanban worker, then answers in text.
+For a kanban worker the model calls the tools named in lines of the card like `CALL skill_view {"name": "x"}`, then
+kanban_complete, and then answers in text.
 """
 
 import json
+import re
 import sys
 import threading
 import time
@@ -28,6 +30,7 @@ class StubServer(ThreadingHTTPServer):
         self.log_path = log_path
         self.banks = set(banks)
         self.calls = []
+        self.prompts = []  # every request to the model: its messages and its tools, each as JSON text
         self.mode = "ok"  # ok | unauthorized | error | rejected | bad_json | refused | redirect | hang | trickle
         self.release = threading.Event()
         self.abandoned = threading.Event()  # trickle: the client hung up before the answer was complete
@@ -124,14 +127,18 @@ class Handler(BaseHTTPRequestHandler):
     def _chat(self, body):
         names = {t["function"]["name"] for t in body.get("tools") or []}
         messages = body.get("messages") or []
-        worked = any(m.get("role") == "tool" for m in messages)
+        self.server.prompts.append((json.dumps(messages, ensure_ascii=False), json.dumps(body.get("tools") or [])))
+        done = sum(m.get("role") == "tool" for m in messages)
         last_user = next((str(m.get("content")) for m in reversed(messages) if m.get("role") == "user"), "")
-        if "work kanban task" in last_user and "kanban_complete" in names and not worked:
+        steps = []
+        if "work kanban task" in last_user:
             task_id = last_user.split("work kanban task", 1)[1].split()[0]
+            steps = [*dict.fromkeys(re.findall(r"^\s*CALL (\w+) (\{.*\})\s*$", last_user, re.MULTILINE)),
+                     ("kanban_complete", json.dumps({"summary": f"stub summary for {task_id}"}))]
+        if done < len(steps) and steps[done][0] in names:
+            name, arguments = steps[done]
             delta = {"role": "assistant", "content": None, "tool_calls": [{
-                "index": 0, "id": "call_1", "type": "function",
-                "function": {"name": "kanban_complete",
-                             "arguments": json.dumps({"summary": f"stub summary for {task_id}"})}}]}
+                "index": 0, "id": f"call_{done + 1}", "type": "function", "function": {"name": name, "arguments": arguments}}]}
             finish = "tool_calls"
         else:
             delta, finish = {"role": "assistant", "content": "All done."}, "stop"
