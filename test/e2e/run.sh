@@ -3,6 +3,7 @@
 #
 #   run.sh dev       unit tests on the working tree, offline
 #   run.sh test      end-to-end test, offline, against stub servers
+#   run.sh systems   the other memory systems, offline, against test doubles of their servers
 #   run.sh selftest  the qc run, offline, against a tiny fake server
 #   run.sh qc        end-to-end test against a real Hindsight server, in test banks that it deletes afterwards;
 #                    needs HINDSIGHT_URL and HINDSIGHT_KEY_FILE
@@ -13,6 +14,8 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 kind=${1:-test}
 image=${IMAGE:-kanban-oikos-e2e}
+stage=hindsight
+if [ "$kind" = systems ]; then image=$image-systems stage=systems; fi
 results=$PWD/test/e2e/results
 
 commit_of() {
@@ -25,12 +28,12 @@ commit_of() {
 
 case $kind in
   dev) modes="unit" ;;
-  test) modes=${MODES:-true false standalone} ;;
+  test | systems) modes=${MODES:-true false standalone} ;;
   selftest) modes=${MODES:-true} ;;
   qc) modes=${MODES:-true standalone}; HERMES=${HERMES:-1.1.1}; JOBS=${JOBS:-1}
       : "${HINDSIGHT_URL:?set the address of the Hindsight server}"
       [ -s "${HINDSIGHT_KEY_FILE:?set the file that holds the key}" ] || { echo "no key in $HINDSIGHT_KEY_FILE" >&2; exit 2; } ;;
-  *) sed -n '2,12s/^# \{0,1\}//p' "$0"; exit 2 ;;
+  *) sed -n '2,13s/^# \{0,1\}//p' "$0"; exit 2 ;;
 esac
 
 one() {
@@ -38,6 +41,7 @@ one() {
   case $kind in
     dev) args+=(--network none -v "$PWD:/repo:ro" "$image:$hermes" bash /e2e/unit.sh) ;;
     test) args+=(--network none "$image:$hermes" python3 /e2e/e2e.py "$mode") ;;
+    systems) args+=(--network none "$image:$hermes" python3 /e2e/systems_e2e.py "$mode") ;;
     selftest) args+=(--network none -e HINDSIGHT_URL=http://127.0.0.1:8888 "$image:$hermes" bash -c
       'mkdir -p /run/secrets && echo fake-key > /run/secrets/hindsight_key
        python3 /e2e/fake_hindsight.py fake-key & sleep 1; exec python3 /e2e/live.py "$0"' "$mode") ;;
@@ -56,7 +60,7 @@ export kind image results HINDSIGHT_URL="${HINDSIGHT_URL:-}" HINDSIGHT_KEY_FILE=
 mkdir -p "$results"
 for hermes in ${HERMES:=1.1.1 1.0.7}; do
   commit=$(commit_of "$hermes")
-  docker build -q -t "$image:$hermes" --build-arg "HERMES_COMMIT=$commit" -f test/e2e/Dockerfile . > "$results/build-$hermes.txt" 2>&1 \
+  docker build -q --target "$stage" -t "$image:$hermes" --build-arg "HERMES_COMMIT=$commit" -f test/e2e/Dockerfile . > "$results/build-$hermes.txt" 2>&1 \
     || { tail -30 "$results/build-$hermes.txt"; exit 1; }
 done
 for hermes in $HERMES; do for mode in $modes; do echo "$hermes $mode"; done; done \

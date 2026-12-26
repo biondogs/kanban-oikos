@@ -3,8 +3,8 @@
 ## Requirements
 
 - Hermes 1.0.7 or later (tested on 1.0.7 and 1.1.1), and `git`.
-- The Hindsight memory plugin 2.0.0, set up in each profile that works cards (`hermes memory setup`), in mode `cloud` or
-  `local_external`.
+- A supported memory plugin, set up in each profile that works cards (`hermes memory setup`): Hindsight 2.0.0 in mode `cloud`
+  or `local_external`, or one of the other [memory systems](README.md#memory-systems).
 
 ## 1. Install it in every profile that works or closes cards
 
@@ -31,7 +31,8 @@ Add `--force` to replace an installed version. Restart a gateway that was alread
 Once per machine; every profile reads the same mapping:
 
 ```bash
-hermes kanban-oikos set-board ops ops-memory
+hermes kanban-oikos set-board ops ops-memory                  # a Hindsight bank
+hermes kanban-oikos set-board lab lab-memory --system mem0    # or another memory system
 hermes kanban-oikos set-default default-memory   # optional: every other board
 hermes kanban-oikos show
 ```

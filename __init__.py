@@ -31,6 +31,8 @@ def _choose_worker_bank() -> tuple[str, str] | None:
     system = systems.get(provider)
     try:
         if system:
+            if problem := system.name_problem(bank):
+                raise systems.PinError(problem)
             system.pin(bank)
     except systems.PinError as exc:
         warn_once(f"the session of this worker does not use the memory of board {board!r}: {exc}")

@@ -3,6 +3,7 @@ import os
 import unittest
 from unittest import mock
 
+from hermes_constants import get_hermes_home
 from support import LOGGER, systems
 from test_commands import CommandCase
 
@@ -54,10 +55,11 @@ class SystemTests(CommandCase):
         os.environ.update(HERMES_KANBAN_TASK="t_1", HERMES_KANBAN_BOARD=board)
 
     def test_worker_is_pinned_in_the_system_of_its_profile(self):
+        self.write_mapping({"ops": {"bank": "ops-memory", "mapped_at": 1}})
         self.use_provider("fake")
         self.worker()
         self.register()
-        self.assertEqual(self.fake.pinned, ["ops bank/1"])
+        self.assertEqual(self.fake.pinned, ["ops-memory"])
         self.assertNotIn("HINDSIGHT_BANK_ID", os.environ)
 
     def test_worker_without_a_supported_system_is_left_alone(self):
@@ -77,6 +79,23 @@ class SystemTests(CommandCase):
         self.assertIn("it has moved", logs.output[0])
         with self.assertNoLogs(LOGGER, "INFO"):
             ctx.hooks["on_session_start"]()
+
+    def test_bank_name_that_the_agents_system_refuses(self):
+        self.write_mapping({"ops": {"bank": "two words", "mapped_at": 1}})
+        self.use_provider("fake")
+        self.worker()
+        with self.assertLogs(LOGGER, "WARNING") as logs:
+            self.register()
+        self.assertIn("no spaces, please", logs.output[0])
+        self.assertEqual(self.fake.pinned, [])
+
+    def test_check_notes_a_bank_name_that_the_agents_system_refuses(self):
+        self.write_mapping({"ops": {"bank": "two words", "mapped_at": 1}})
+        home = self.root / "profiles" / "alice"
+        home.mkdir(parents=True)
+        (home / "config.yaml").write_text(json.dumps({"memory": {"provider": "fake"}}))
+        self.card(assignee="alice")
+        self.assertRegex(self.run_cli("check")[1], "note .*keeps its own memory: no spaces, please")
 
     def test_card_goes_to_the_system_of_its_board(self):
         self.write_mapping({"ops": {"bank": "b", "system": "fake", "mapped_at": 1}, "free": {"bank": "ops bank/1", "mapped_at": 1}})
@@ -124,6 +143,16 @@ class SystemTests(CommandCase):
         self.assertEqual(code, 1)
         self.assertIn("no usable fake server", text)
         self.assertEqual(self.saved_ids(), [reachable])
+
+    def test_check_reaches_a_system_through_the_profile_that_uses_it(self):
+        self.write_mapping({"ops": {"bank": "b", "system": "fake", "mapped_at": 1}})
+        (self.root / "profiles" / "alice").mkdir(parents=True)
+        (self.root / "profiles" / "alice" / "config.yaml").write_text("{}")
+        self.card(assignee="alice")
+        active = {"home": None}
+        self.fake.server = lambda: self.fake if get_hermes_home().name == "alice" else active.update(home="asked")
+        self.assertNotIn("bank not checked", self.run_cli("check")[1])
+        self.assertEqual(active["home"], "asked")
 
     def test_check_says_what_each_profile_gets(self):
         self.write_mapping({"ops": {"bank": "b", "system": "fake", "mapped_at": 1}})

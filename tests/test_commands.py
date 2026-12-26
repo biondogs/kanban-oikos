@@ -116,7 +116,7 @@ class CheckTests(CommandCase):
         self.assertEqual(self.lines_about("not a profile!", text.lower()), ["note"])
 
     def test_other_memory_provider_is_a_note_and_its_cards_are_saved(self):
-        home = self.profile("alice", provider="honcho", bank_id_template="{profile}")
+        home = self.profile("alice", provider="retaindb", bank_id_template="{profile}")
         (home / "plugins/hindsight/plugin.yaml").unlink()
         task_id = self.card(assignee="alice")
         code, text = self.run_cli("check")
@@ -127,7 +127,7 @@ class CheckTests(CommandCase):
         self.assertEqual([c["bank"] for c in self.server.saves()], ["ops bank/1"])
 
     def test_other_memory_provider_without_hindsight_settings_cannot_save_cards(self):
-        home = self.profile("alice", provider="honcho")
+        home = self.profile("alice", provider="retaindb")
         (home / "hindsight/config.json").unlink()
         task_id = self.card(assignee="alice")
         code, text = self.run_cli("check")

@@ -14,7 +14,7 @@ from ..banks import warn_once
 
 DEFAULT = "hindsight"
 # The names are those of Hermes' memory plugins (memory.provider).
-NAMES = ("hindsight",)
+NAMES = ("hindsight", "holographic", "honcho", "mem0", "openviking", "supermemory")
 
 
 @dataclass(frozen=True)
@@ -47,7 +47,7 @@ class System(Protocol):
     TITLE: str
 
     def pin(self, space: str) -> None:
-        """Point the sessions of this worker process at *space*. Raises PinError."""
+        """Point the sessions of this worker process at *space*, a name without a name_problem. Raises PinError."""
 
     def server(self) -> Server | None:
         """None, with one warning, when the active profile cannot save records in this system."""

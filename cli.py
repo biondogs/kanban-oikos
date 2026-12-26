@@ -129,7 +129,7 @@ def _sync(args, config: dict) -> int:
         server = None if args.dry_run else systems.server(space.system)
         if server is None and not args.dry_run:
             unusable.add(space.system)
-            print(f"{board}: this profile has no usable {space.system} server", file=sys.stderr)
+            print(f"{board}: this profile has no usable {space.system} server; run sync with -p for one that has", file=sys.stderr)
             continue
         since = 0 if args.all else settings.get("mapped_at")
         if since is None:
@@ -159,33 +159,39 @@ def _check(args, config: dict) -> int:
     for board in boards:
         space = Space.of(resolve_bank(config, board))
         print(f"{board} -> {space}")
-        problems = [_space_problem(space)]
-        if board in active:
-            for profile in _recent_assignees(board):
-                home = _profile_home(profile)
-                if home is None:
-                    print(f"  note     {profile}: not a profile on this machine, so not checked")
-                    continue
-                found, notes = _inspect_profile(home, space)
-                problems += [f"profile {profile}: {p}" for p in found]
-                for note in notes:
-                    print(f"  note     profile {profile}: {note}")
-                if not found:
-                    print(f"  ok       profile {profile}")
-        else:
+        homes = {name: _profile_home(name) for name in (_recent_assignees(board) if board in active else [])}
+        problems = [_space_problem(space, [home for home in homes.values() if home])]
+        if board not in active:
             problems.append("the board does not exist")
+        for profile, home in homes.items():
+            if home is None:
+                print(f"  note     {profile}: not a profile on this machine, so not checked")
+                continue
+            found, notes = _inspect_profile(home, space)
+            problems += [f"profile {profile}: {p}" for p in found]
+            for note in notes:
+                print(f"  note     profile {profile}: {note}")
+            if not found:
+                print(f"  ok       profile {profile}")
         for problem in filter(None, problems):
             missing += 1
             print(f"  MISSING  {problem}")
     return 1 if missing else 0
 
 
-def _space_problem(space: Space) -> str | None:
+def _space_problem(space: Space, homes: list[str]) -> str | None:
+    """Look for the space with the settings of the active profile or, when it does not use that system, of *homes*."""
+    from agent.runtime_scope import bind_profile_scope
+
     if systems.get(space.system) is None:
         return f"unknown memory system {space.system!r}"
     server = systems.server(space.system)
+    for home in homes:
+        if server is None:
+            with bind_profile_scope(home):
+                server = systems.server(space.system)
     if server is None:
-        return f"bank not checked: no usable {space.system} server in this profile"
+        return f"bank not checked: no profile here has a usable {space.system} server"
     try:
         found = server.exists(space.name)
     except ServerError as exc:
@@ -235,7 +241,10 @@ def _inspect_profile(home: str, space: Space) -> tuple[list[str], list[str]]:
         if provider != space.system:
             uses = f"its memory system is {provider}" if provider else "it uses no memory system"
             note = f"{uses}, so the agent cannot read the board's records in {space.system}"
-            return problems, [note if problems else f"{note}; its cards are still saved"]
+            notes = [note if problems else f"{note}; its cards are still saved"]
+            if system and (problem := system.name_problem(space.name)):
+                notes.append(f"while it works these cards it keeps its own memory: {problem}")
+            return problems, notes
         notes = system.notes()
         if plugins.get("isolation") == "host":
             notes.append("plugins.isolation: host keeps the plugin from choosing the bank")

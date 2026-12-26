@@ -1,6 +1,6 @@
 # Hermes 1.1.1 with the Hindsight plugin its catalog pins (2.0.0). Only the build needs a network; run the
 # container with --network none (see run.sh).
-FROM python:3.12-slim
+FROM python:3.12-slim AS hindsight
 
 RUN apt-get update \
  && apt-get install -y --no-install-recommends git curl ca-certificates procps xz-utils \
@@ -40,3 +40,19 @@ RUN cd /plugin && git init -q . && git add -A \
 
 COPY test/e2e/*.py test/e2e/unit.sh /e2e/
 CMD ["python3", "/e2e/e2e.py"]
+
+# The other memory systems, each with a profile of its name, for systems_e2e.py.
+FROM hindsight AS systems
+COPY test/e2e/stubs /e2e/stubs
+RUN cd /e2e && for system in mem0 honcho openviking supermemory holographic; do \
+      hermes profile create "$system" --no-skills \
+      && hermes -p "$system" plugins install "$system" --no-enable \
+      && python3 -c "from stubs.$system import INSTALL; print(INSTALL.replace('{profile_home}', '/root/.hermes/profiles/$system'))" > /tmp/more.sh \
+      && bash -e /tmp/more.sh || exit 1; \
+      for setting in model.default=stub model.provider=custom model.base_url=http://127.0.0.1:9911/v1 \
+                     model.api_key=stub-model-key memory.provider="$system" plugins.load_timeout_seconds=60; do \
+        hermes -p "$system" config set "${setting%%=*}" "${setting#*=}" || exit 1; \
+      done; \
+      hermes -p "$system" plugins install file:///plugin --enable || exit 1; \
+    done
+CMD ["python3", "/e2e/systems_e2e.py"]
