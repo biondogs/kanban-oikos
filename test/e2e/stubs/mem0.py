@@ -18,13 +18,13 @@ KEY = "stub-mem0-key"
 SCOPES = ("user_id", "agent_id", "run_id")
 
 
-def configure(home: Path, url: str, own: str) -> None:
-    """What `hermes memory setup` writes for a self-hosted server."""
-    settings = {"mode": "platform", "host": url, "user_id": own, "agent_id": "hermes", "api_key": ""}
+def configure(home: Path, url: str, own: str, boards: tuple[str, ...] = ()) -> None:
+    """What `hermes memory setup` writes for a self-hosted server; for *boards* the user id moves to .env, as INSTALL.md asks."""
+    settings = {"mode": "platform", "host": url, "agent_id": "hermes", "api_key": "", **({} if boards else {"user_id": own})}
     (home / "mem0.json").write_text(json.dumps(settings))
     env = home / ".env"
     kept = [line for line in (env.read_text().splitlines() if env.exists() else []) if not line.startswith("MEM0_")]
-    env.write_text("\n".join([*kept, f"MEM0_API_KEY={KEY}"]) + "\n")
+    env.write_text("\n".join([*kept, f"MEM0_API_KEY={KEY}", *([f"MEM0_USER_ID={own}"] if boards else [])]) + "\n")
 
 
 class Stub:

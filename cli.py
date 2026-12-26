@@ -25,11 +25,12 @@ from .banks import (
 )
 from .guidance import Guidance, GuidanceError, guided_boards
 from .records import missed_cards, pinned_board
-from .systems import Space
+from .systems import DEFAULT, Space
 
 # Consecutive failures after which `sync` takes the server for down.
 SYNC_FAILURE_LIMIT = 3
 CHECK_DAYS = 30
+FOUND, UNKNOWN = "found", "unknown"
 
 
 group = Plugin()
@@ -41,8 +42,9 @@ def command(name: str, run: Callable[[SimpleNamespace, dict], int], help: str, *
     @group.cli_command(f"{PLUGIN} {name}", help, arguments=arguments)
     def handle(ctx: CliContext, values: Mapping[str, CliValue]) -> CliResult:
         try:
-            return CliResult(status=run(SimpleNamespace(**values), read_config(shared_dir()) or {"boards": {}}))
-        except (ConfigError, GuidanceError) as exc:
+            with host.serving(ctx.services):
+                return CliResult(status=run(SimpleNamespace(**values), read_config(shared_dir()) or {"boards": {}}))
+        except (ConfigError, GuidanceError, host.HermesError) as exc:
             return CliResult(status=_fail(str(exc)))
 
 
@@ -100,14 +102,19 @@ def _boards_with_a_bank(config: dict) -> list[str]:
     return [b for b in host.boards() if resolve_bank(config, b)]
 
 
+def _operator_only() -> None:
+    """Hermes does not let the commands that a worker's agent runs list a board's cards."""
+    if pinned_board() is not None:
+        raise ConfigError("this command cannot run while working a card; the operator runs it")
+
+
 def _sync(args, config: dict) -> int:
+    _operator_only()
     boards = _boards_with_a_bank(config)
-    if (pinned := pinned_board()) is not None:
-        boards = [b for b in boards if b == pinned]
     if args.board:
         boards = [b for b in boards if b == args.board.strip().lower()]
         if not boards:
-            return _fail(f"board {args.board!r} does not exist, has no bank, or is not this worker's board")
+            return _fail(f"board {args.board!r} does not exist or has no bank")
     saved = failed = 0
     unusable, in_a_row = set(), Counter()
     for board in boards:
@@ -126,7 +133,7 @@ def _sync(args, config: dict) -> int:
             continue
         for card in missed_cards(board, since, time.time(), space if args.all else None):
             if args.dry_run:
-                print(f"{board} {card.task.id} {card.outcome} -> {space}")
+                print(f"{board} {card.task['id']} {card.outcome} -> {space}")
                 continue
             if card.save(server, space):
                 saved += 1
@@ -143,10 +150,9 @@ def _sync(args, config: dict) -> int:
 
 
 def _check(args, config: dict) -> int:
+    _operator_only()
     existing, guided = host.boards(), guided_boards()
     boards = sorted({*config["boards"], *_boards_with_a_bank(config), *guided})
-    if (pinned := pinned_board()) is not None:
-        boards = [b for b in boards if b == pinned]
     if not boards:
         return _fail("no board is mapped, and none has rules or skills")
     missing = 0
@@ -154,21 +160,21 @@ def _check(args, config: dict) -> int:
         settings = resolve_bank(config, board)
         space = Space.of(settings) if settings else None
         print(f"{board} -> {space or 'no bank'}")
-        homes = {name: host.profile_home(name) for name in (_recent_assignees(board) if board in existing else [])}
-        problems = [_space_problem(space, [home for home in homes.values() if home])] if space else []
+        reports = {name: _report_of(name, space) if name in host.profiles() else None
+                   for name in (_recent_assignees(board) if board in existing else [])}
+        problems = [_space_problem(space, [r["bank"] for r in reports.values() if r])] if space else []
         if board in guided:
             problems += _check_guidance(Guidance(board))
         if board not in existing:
             problems.append("the board does not exist")
-        for profile, home in homes.items():
-            if home is None:
+        for profile, report in reports.items():
+            if report is None:
                 print(f"  note     {profile}: not a profile on this machine, so not checked")
                 continue
-            found, notes = _inspect_profile(home, space)
-            problems += [f"profile {profile}: {p}" for p in found]
-            for note in notes:
+            problems += [f"profile {profile}: {p}" for p in report["problems"]]
+            for note in report["notes"]:
                 print(f"  note     profile {profile}: {note}")
-            if not found:
+            if not report["problems"]:
                 print(f"  ok       profile {profile}")
         for problem in filter(None, problems):
             missing += 1
@@ -185,59 +191,82 @@ def _check_guidance(guidance: Guidance) -> list[str]:
     return problems
 
 
-def _space_problem(space: Space, homes: list[str]) -> str | None:
-    """Look for the space with the settings of the active profile or, when it does not use that system, of *homes*."""
+def _space_problem(space: Space, seen: list[str | None]) -> str | None:
+    """What is wrong with the bank, as the active profile sees it or, when it does not use that system, another one."""
     if systems.get(space.system) is None:
         return f"unknown memory system {space.system!r}"
-    server = systems.server(space.system)
-    for home in homes:
-        if server is None:
-            with host.profile_scope(home):
-                server = systems.server(space.system)
-    if server is None:
+    found = next(filter(None, [_look_for(space), *seen]), None)
+    if found is None:
         return f"bank not checked: no profile here has a usable {space.system} server"
+    if found == UNKNOWN:
+        print(f"  note     {space.system} does not tell whether {space.name!r} exists; the first record creates it")
+    return found if found not in (FOUND, UNKNOWN) else None
+
+
+def _look_for(space: Space) -> str | None:
+    """FOUND, UNKNOWN or a problem; None when the active profile cannot use the system."""
+    server = systems.server(space.system)
+    if server is None:
+        return None
     try:
-        found = server.exists(space.name)
+        return {True: FOUND, False: "the bank does not exist on the server", None: UNKNOWN}[server.exists(space.name)]
     except ServerError as exc:
         return f"bank not checked: {exc}"
-    if found is None:
-        print(f"  note     {space.system} does not tell whether {space.name!r} exists; the first record creates it")
-    return "the bank does not exist on the server" if found is False else None
 
 
 def _recent_assignees(board: str) -> list[str]:
     since = time.time() - CHECK_DAYS * 86400
-    with host.open_board(board) as conn:
-        tasks = host.tasks(conn)
-    return sorted({t.assignee for t in tasks
-                   if t.assignee and max(t.created_at or 0, t.started_at or 0, t.completed_at or 0) >= since})
+    return sorted({c["assignee"] for c in host.cards(board)
+                   if c["assignee"] and max(c["created_at"] or 0, c["started_at"] or 0, c["completed_at"] or 0) >= since})
 
 
-def _inspect_profile(home: str, space: Space | None) -> tuple[list[str], list[str]]:
-    """What is broken in this profile for a board with or without a bank, and what is only worth knowing."""
-    with host.profile_scope(home):
-        plugins, folder = host.config().get("plugins") or {}, host.home() / "plugins"
-        provider = systems.provider()
-        system = systems.get(provider)
-        problems = [f"{name} is not installed" for name in (PLUGIN, *([provider] if system and space else []))
-                    if not (folder / name / "plugin.yaml").exists()]
-        if PLUGIN not in (plugins.get("enabled") or []) or PLUGIN in (plugins.get("disabled") or []):
-            problems.append(f"{PLUGIN} is not enabled")
-        if space is None:
-            return problems, []
-        if systems.server(space.system) is None:
-            problems.append(f"card records cannot be sent to {space.system} with this profile's settings")
-        if provider != space.system:
-            uses = f"its memory system is {provider}" if provider else "it uses no memory system"
-            note = f"{uses}, so the agent cannot read the board's records in {space.system}"
-            notes = [note if problems else f"{note}; its cards are still saved"]
-            if system and (problem := system.name_problem(space.name)):
-                notes.append(f"while it works these cards it keeps its own memory: {problem}")
-            return problems, notes
-        notes = system.notes()
-        if plugins.get("isolation") == "host":
+def _report_of(profile: str, space: Space | None) -> dict:
+    """What that profile says about itself. Only a profile that has this plugin enabled can answer."""
+    if profile == host.active_profile():
+        return _report(space)
+    try:
+        return host.hermes(PLUGIN, "profile", *(["--bank", space.name, "--system", space.system] if space else []), profile=profile)
+    except host.HermesError as exc:
+        problem = str(exc)
+    try:
+        status = next((p["status"] for p in host.hermes("plugins", "list", "--json", profile=profile) if p["name"] == PLUGIN), None)
+        if status != "enabled":
+            problem = f"{PLUGIN} is not {'installed' if status is None else 'enabled'}"
+    except host.HermesError:
+        pass
+    return {"problems": [problem], "notes": [], "bank": None}
+
+
+def _report(space: Space | None) -> dict:
+    """What is broken in the active profile for a board with or without a bank, and what is only worth knowing."""
+    if space is None or systems.get(space.system) is None:
+        return {"problems": [], "notes": [], "bank": None}
+    provider = systems.provider()
+    system = systems.get(provider)
+    problems, notes = [], []
+    if system and not (host.home() / "plugins" / provider / "plugin.yaml").exists():
+        problems.append(f"{provider} is not installed")
+    if systems.server(space.system) is None:
+        problems.append(f"card records cannot be sent to {space.system} with this profile's settings")
+    unconnected = system and (system.name_problem(space.name) or system.problem(space.name))
+    if provider != space.system:
+        uses = f"its memory system is {provider}" if provider else "it uses no memory system"
+        note = f"{uses}, so the agent cannot read the board's records in {space.system}"
+        notes.append(note if problems else f"{note}; its cards are still saved")
+        if unconnected:
+            notes.append(f"while it works these cards it keeps its own memory: {unconnected}")
+    else:
+        if unconnected:
+            problems.append(unconnected)
+        notes += system.notes()
+        if host.setting("plugins").get("isolation") == "host":
             notes.append("plugins.isolation: host keeps the plugin from choosing the bank")
-    return problems, notes
+    return {"problems": problems, "notes": notes, "bank": _look_for(space)}
+
+
+def _profile(args, config: dict) -> int:
+    print(json.dumps(_report(Space(args.system or DEFAULT, args.bank) if args.bank else None), indent=2))
+    return 0
 
 
 _BOARD, _BANK = CliArgument("board"), CliArgument("bank")
@@ -251,4 +280,7 @@ command("sync", _sync, "save finished and blocked cards that have no receipt",
         CliArgument("--dry-run", "list the cards, send nothing", flag=True),
         CliArgument("--all", "include cards finished before the board was mapped", flag=True))
 command("check", _check, "check the banks, rules and skills, and the profiles that work the boards")
+command("profile", _profile, "print as JSON what the active profile lacks for a bank; check asks every profile this way",
+        CliArgument("--bank", "the board's bank"),
+        CliArgument("--system", "the memory system of the bank; without it, hindsight", choices=systems.NAMES))
 guidance_cli.declare(command)

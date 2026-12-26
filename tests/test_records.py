@@ -9,7 +9,7 @@ from unittest import mock
 from hermes_cli import kanban_db as kb
 from hermes_cli.kanban_db_boards import create_board
 from hermes_cli.kanban_db_connect import connect_closing
-from support import EVENTS, LOGGER, HermesCase, StubServer, api, hindsight
+from support import EVENTS, LOGGER, HermesCase, StubServer, api, hermes_host, hindsight
 
 KEY = "hsk-very-private-key"
 SECRET = "ghp_" + "a1B2" * 9
@@ -171,14 +171,6 @@ class ConnectionTests(RecordCase):
         self.complete(self.card())
         self.assertEqual(self.server.saves()[0]["auth"], "Bearer from-env")
 
-    def test_unscoped_secret_read_means_no_key(self):
-        from agent.secret_scope import UnscopedSecretError
-
-        self.configure(mode="local_external", api_url=self.server.url)
-        with mock.patch("agent.secret_scope.get_secret", side_effect=UnscopedSecretError("HINDSIGHT_API_KEY")):
-            self.complete(self.card())
-        self.assertIsNone(self.server.saves()[0]["auth"])
-
     def test_cloud_without_a_key_sends_nothing(self):
         self.configure(mode="cloud", api_url=self.server.url)
         with self.assertLogs(LOGGER, "WARNING"):
@@ -298,6 +290,32 @@ class CatchUpTests(RecordCase):
             self.complete(self.card())
         sent = [i["content"] for c in self.server.saves() for i in c["body"]["items"] if i["document_id"].endswith(blocked)]
         self.assertIn("Outcome: completed", sent[-1])
+
+
+class MissedCardTests(RecordCase):
+    """What the next save on a board picks up."""
+
+    def missed_block(self):
+        task_id = self.card()
+        self.deliver = False
+        self.block(task_id)
+        self.deliver = True
+        with connect_closing(board="ops") as conn, kb.write_txn(conn):
+            conn.execute("UPDATE task_events SET created_at = created_at - 300 WHERE task_id = ?", (task_id,))
+        return task_id
+
+    def test_a_blocked_card_is_picked_up_once(self):
+        blocked = self.missed_block()
+        first, second = self.card(), self.card()
+        self.complete(first)
+        self.complete(second)
+        self.assertEqual(self.saved_ids(), [first, blocked, second])
+
+    def test_a_board_that_cannot_be_read_does_not_undo_the_save(self):
+        task_id = self.card()
+        with mock.patch.object(hermes_host, "cards", side_effect=hermes_host.HermesError("down")), self.assertNoLogs(LOGGER, "WARNING"):
+            self.complete(task_id)
+        self.assertEqual([r["task_id"] for r in self.receipts()], [task_id])
 
 
 class SyncTests(RecordCase):
@@ -464,23 +482,16 @@ class SyncTests(RecordCase):
             self.assertEqual(self.sync()[0], 1)
         self.assertEqual(len(self.server.saves()), 3)
 
-    def test_commands_of_a_worker_stay_on_its_board(self):
-        # What a worker's agent runs inherits the pinned database, so another board's name would read this board's cards.
+    def test_what_a_worker_s_agent_runs_reads_and_sends_nothing(self):
+        # It inherits the worker's database under every board's name, so another board would get this board's cards.
         self.write_mapping({b: {"bank": b, "mapped_at": 1} for b in ("ops", "free")})
         self.missed()
         os.environ.update(HERMES_KANBAN_BOARD="ops", HERMES_KANBAN_DB=str(kb.kanban_db_path(board="ops")))
-        self.sync()
-        self.assertEqual([c["bank"] for c in self.server.saves()], ["ops"])
-        text = self.ctx.cli("check")[1]
-        self.assertIn("ops ->", text)
-        self.assertNotIn("free ->", text)
-
-    def test_pinned_database_of_an_unnamed_board_is_left_alone(self):
-        self.write_mapping({b: {"bank": b, "mapped_at": 1} for b in ("ops", "free")})
-        self.missed()
-        os.environ["HERMES_KANBAN_DB"] = str(kb.kanban_db_path(board="ops"))
-        self.sync()
-        self.assertEqual(self.server.saves(), [])
+        for command in ("sync", "check"):
+            code, text = self.ctx.cli(command)
+            self.assertEqual(code, 1)
+            self.assertIn("while working a card", text)
+        self.assertEqual(self.server.calls, [])
 
 
 if __name__ == "__main__":

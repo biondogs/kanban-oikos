@@ -15,7 +15,7 @@ from ..banks import warn_once
 
 DEFAULT = "hindsight"
 # The names are those of Hermes' memory plugins (memory.provider).
-NAMES = ("hindsight", "holographic", "honcho", "mem0", "openviking", "supermemory")
+NAMES = ("hindsight", "honcho", "mem0", "openviking", "supermemory")
 
 
 @dataclass(frozen=True)
@@ -46,7 +46,10 @@ class System(Protocol):
     """What every module here provides, with these names at its top level."""
 
     def pin(self, space: str) -> None:
-        """Point the sessions of this worker process at *space*, a name without a name_problem. Raises PinError."""
+        """Point this worker process at *space*, a name without a name_problem, in case its agent uses the system."""
+
+    def problem(self, space: str) -> str | None:
+        """What the operator still has to connect before sessions of the active profile use *space*."""
 
     def server(self) -> Server | None:
         """None, with one warning, when the active profile cannot save records in this system."""
@@ -55,14 +58,10 @@ class System(Protocol):
         """The space a session of the active profile starts from."""
 
     def notes(self) -> list[str]:
-        """What in the active profile keeps its sessions out of a board's space."""
+        """What is worth knowing about the active profile's sessions."""
 
     def name_problem(self, space: str) -> str | None:
         """Why the system does not accept this name."""
-
-
-class PinError(Exception):
-    """The worker's session cannot be pointed at the board's space. The message is safe to log."""
 
 
 def get(name: str) -> System | None:
@@ -80,4 +79,4 @@ def server(name: str) -> Server | None:
 
 def provider() -> str:
     """The active profile's memory.provider, "" for none."""
-    return str((host.config().get("memory") or {}).get("provider") or "")
+    return str(host.setting("memory").get("provider") or "")

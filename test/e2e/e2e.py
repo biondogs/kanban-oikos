@@ -79,7 +79,7 @@ def work_a_board(target, mode, board, bank):
         else:
             check(used and set(used) == {wanted}, f"{board}/{agent}: Hindsight session used {wanted}", used or "no line")
         chosen = CHOICE_LINE.findall(log)
-        check(chosen == ([(board, bank)] if bank else []), f"{board}/{agent}: the plugin logged its choice", chosen)
+        check(chosen == ([(board, bank)] if bank and agent != OTHER_PROVIDER else []), f"{board}/{agent}: the plugin logged its choice", chosen)
         found = records(server, task_id)
         check([c["bank"] for c in found] == ([bank] if bank else []),
               f"{board}/{agent}: {'one record in ' + bank if bank else 'no record'}", found)

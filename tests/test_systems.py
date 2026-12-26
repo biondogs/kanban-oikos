@@ -3,10 +3,9 @@ import os
 import unittest
 from unittest import mock
 
-from hermes_constants import get_hermes_home
 from kanban_oikos import cli
 from kanban_oikos.api import ServerError
-from support import LOGGER, systems
+from support import LOGGER, hermes_host, systems
 from test_commands import CommandCase
 
 
@@ -17,9 +16,10 @@ class FakeSystem:
         self.pinned, self.saved, self.usable, self.known = [], [], True, True
 
     def pin(self, space):
-        if space == "refused":
-            raise systems.PinError("it has moved")
         self.pinned.append(space)
+
+    def problem(self, space):
+        return "connect it first" if space == "unconnected" else None
 
     def server(self):
         return self if self.usable else None
@@ -57,34 +57,34 @@ class SystemTests(CommandCase):
         self.write_mapping({"ops": {"bank": "ops-memory", "mapped_at": 1}})
         self.use_provider("mem0")
         self.worker()
-        self.register()
+        ctx = self.register()
         self.assertEqual(self.fake.pinned, ["ops-memory"])
-        self.assertNotIn("HINDSIGHT_BANK_ID", os.environ)
+        with self.assertLogs(LOGGER, "INFO") as logs:
+            ctx.fire("on_session_start")
+        self.assertIn("uses bank 'ops-memory'", logs.output[0])
 
-    def test_worker_without_a_supported_system_is_left_alone(self):
+    def test_nothing_is_claimed_for_an_agent_without_a_supported_system(self):
         for name in ("", "unheard-of"):
             self.use_provider(name)
             self.worker()
             with self.assertNoLogs(LOGGER, "INFO"):
                 self.register().fire("on_session_start")
-            self.assertNotIn("HINDSIGHT_BANK_ID", os.environ)
 
-    def test_refused_pin_warns_and_claims_nothing(self):
-        self.write_mapping({"ops": {"bank": "refused", "mapped_at": 1}})
+    def test_missing_connection_is_logged_and_nothing_is_claimed(self):
+        self.write_mapping({"ops": {"bank": "unconnected", "mapped_at": 1}})
         self.use_provider("mem0")
         self.worker()
-        with self.assertLogs(LOGGER, "WARNING") as logs:
-            ctx = self.register()
-        self.assertIn("it has moved", logs.output[0])
-        with self.assertNoLogs(LOGGER, "INFO"):
-            ctx.fire("on_session_start")
+        with self.assertLogs(LOGGER, "INFO") as logs:
+            self.register().fire("on_session_start")
+        [line] = logs.output
+        self.assertRegex(line, "WARNING.*connect it first")
 
     def test_bank_name_that_the_agents_system_refuses(self):
         self.write_mapping({"ops": {"bank": "two words", "mapped_at": 1}})
         self.use_provider("mem0")
         self.worker()
         with self.assertLogs(LOGGER, "WARNING") as logs:
-            self.register()
+            self.register().fire("on_session_start")
         self.assertIn("no spaces, please", logs.output[0])
         self.assertEqual(self.fake.pinned, [])
 
@@ -92,7 +92,9 @@ class SystemTests(CommandCase):
         self.write_mapping({"ops": {"bank": "two words", "mapped_at": 1}})
         home = self.root / "profiles" / "alice"
         home.mkdir(parents=True)
-        (home / "config.yaml").write_text(json.dumps({"memory": {"provider": "mem0"}}))
+        (home / "plugins" / "kanban-oikos").mkdir(parents=True)
+        (home / "plugins" / "kanban-oikos" / "plugin.yaml").write_text("name: kanban-oikos\n")
+        (home / "config.yaml").write_text(json.dumps({"plugins": {"enabled": ["kanban-oikos"]}, "memory": {"provider": "mem0"}}))
         self.card(assignee="alice")
         self.assertRegex(self.run_cli("check")[1], "note .*keeps its own memory: no spaces, please")
 
@@ -158,11 +160,13 @@ class SystemTests(CommandCase):
 
     def test_check_reaches_a_system_through_the_profile_that_uses_it(self):
         self.write_mapping({"ops": {"bank": "b", "system": "mem0", "mapped_at": 1}})
-        (self.root / "profiles" / "alice").mkdir(parents=True)
-        (self.root / "profiles" / "alice" / "config.yaml").write_text("{}")
+        plugin = self.root / "profiles" / "alice" / "plugins" / "kanban-oikos"
+        plugin.mkdir(parents=True)
+        (plugin / "plugin.yaml").write_text("name: kanban-oikos\n")
+        (self.root / "profiles" / "alice" / "config.yaml").write_text('{"plugins": {"enabled": ["kanban-oikos"]}}')
         self.card(assignee="alice")
         active = {"home": None}
-        self.fake.server = lambda: self.fake if get_hermes_home().name == "alice" else active.update(home="asked")
+        self.fake.server = lambda: self.fake if hermes_host.active_profile() == "alice" else active.update(home="asked")
         self.assertNotIn("bank not checked", self.run_cli("check")[1])
         self.assertEqual(active["home"], "asked")
 
@@ -190,6 +194,11 @@ class SystemTests(CommandCase):
         self.assertRegex(text, "note .*does not tell whether")
         self.fake.known = False
         self.assertEqual(check("mem0")[0], 1)
+        self.fake.known = True
+        self.write_mapping({"ops": {"bank": "unconnected", "system": "mem0", "mapped_at": 1}})
+        code, text = check("mem0")
+        self.assertEqual(code, 1)
+        self.assertRegex(text, "MISSING +profile alice: connect it first")
 
 
 if __name__ == "__main__":

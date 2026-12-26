@@ -10,7 +10,6 @@ from pathlib import Path
 from .. import host
 from ..api import Api, ServerError
 from ..banks import pin_env, warn_once
-from . import PinError
 
 ACCOUNT_ENV = "OPENVIKING_ACCOUNT"
 
@@ -53,8 +52,7 @@ class Connection:
 
 def connection() -> Connection:
     """The environment comes first, then the linked ovcli.conf, then config.yaml."""
-    config = (host.config().get("memory") or {}).get("openviking")
-    config = config if isinstance(config, dict) else {}
+    config = host.setting("memory.openviking")
     quick_local = config.get("deployment") == "quick_local"
     linked = _ovcli_conf(config, quick_local)
 
@@ -96,9 +94,21 @@ def server() -> OpenViking | None:
 
 def pin(account: str) -> None:
     """OpenViking prefers this variable over a linked ovcli.conf and config.yaml, but not over the profile's .env."""
-    if reasons := _fixed_account():
-        raise PinError(reasons[0])
     pin_env(ACCOUNT_ENV, account)
+
+
+def problem(account: str) -> str | None:
+    """Why the variable would not choose the account of this profile's sessions."""
+    settings = connection()
+    if settings.quick_local:
+        return "deployment quick_local always uses the account of its own server"
+    # What the plugin itself reads before the process environment.
+    if ACCOUNT_ENV in host.env_file():
+        return (f"{ACCOUNT_ENV} in the profile's .env takes precedence over the board's bank; "
+                "move it to memory.openviking.account in config.yaml")
+    if settings.user_key:
+        return "the profile's OpenViking API key belongs to one account; choosing another needs a root key"
+    return None
 
 
 def session_space() -> str:
@@ -106,8 +116,8 @@ def session_space() -> str:
 
 
 def notes() -> list[str]:
-    found = _fixed_account()
-    if "openviking" in (host.config().get("mcp_servers") or {}):
+    found = []
+    if "openviking" in host.setting("mcp_servers"):
         found.append("the tools of mcp_servers.openviking keep using the account in that entry, not the board's space")
     return [*found, "turns queued while the OpenViking server is down are replayed into the space of the next session"]
 
@@ -116,20 +126,6 @@ def name_problem(account: str) -> str | None:
     if re.fullmatch(r"(?!_)[A-Za-z0-9_.@-]+", account) and account.count("@") < 2:
         return None
     return "an OpenViking account name holds only letters, digits, '_', '-', '.' and one '@', and does not start with '_'"
-
-
-def _fixed_account() -> list[str]:
-    """Why OPENVIKING_ACCOUNT in the process would not choose the account of this profile's sessions."""
-    settings, reasons = connection(), []
-    if settings.quick_local:
-        reasons.append("deployment quick_local always uses the account of its own server")
-    # What the plugin itself reads before the process environment.
-    elif ACCOUNT_ENV in host.env_file_settings():
-        reasons.append(f"{ACCOUNT_ENV} in the profile's .env takes precedence over the board's space; "
-                       "move it to memory.openviking.account in config.yaml")
-    if settings.user_key:
-        reasons.append("the profile's OpenViking API key belongs to one account; choosing another needs a root key")
-    return reasons
 
 
 def _ovcli_conf(config: dict, quick_local: bool) -> dict:

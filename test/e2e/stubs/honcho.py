@@ -25,12 +25,13 @@ KEY = "stub-honcho-key"
 NAME = re.compile(r"[a-zA-Z0-9_-]{1,512}")
 
 
-def configure(home: Path, url: str, own: str) -> None:
-    """What `hermes honcho setup` writes for a self-hosted server."""
+def configure(home: Path, url: str, own: str, boards: tuple[str, ...] = ()) -> None:
+    """What `hermes honcho setup` writes for a self-hosted server, and the block that INSTALL.md asks for per board."""
     host = f"hermes_{home.name}" if home.parent.name == "profiles" else "hermes"
-    (home / "honcho.json").write_text(json.dumps({"hosts": {host: {
-        "schemaVersion": 2, "workspace": own, "baseUrl": url, "apiKey": KEY, "aiPeer": "hermes", "enabled": True,
-        "peerName": "owner"}}}))
+    block = {"schemaVersion": 2, "workspace": own, "baseUrl": url, "apiKey": KEY, "aiPeer": "hermes", "enabled": True,
+             "peerName": "owner"}
+    (home / "honcho.json").write_text(json.dumps({"hosts": {
+        host: block, **{board: {**block, "workspace": board, "memoryFilesUploaded": "no"} for board in boards}}}))
 
 
 class Stub:

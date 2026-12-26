@@ -59,7 +59,7 @@ class WorkerTests(SupermemoryCase):
         self.write_mapping({"ops": {"bank": "ops bank/1"}})
         os.environ.update(HERMES_KANBAN_TASK="t_1", HERMES_KANBAN_BOARD="ops")
         with self.assertLogs(LOGGER, "WARNING"):
-            self.register()
+            self.register().fire("on_session_start")
         self.assertNotIn("SUPERMEMORY_NAMESPACE", os.environ)
 
 
@@ -94,11 +94,13 @@ class SettingsTests(SupermemoryCase):
             self.assertIsNone(supermemory.server())
         self.assertEqual(len(logs.records), 1)
 
-    def test_a_memory_scope_that_splits_the_namespace_is_noted(self):
-        self.assertEqual(supermemory.notes(), [])
-        for scope, noted in (("shared", 0), ("User", 1), ("chat", 1)):
-            self.write("supermemory/config.json", memory_scope=scope)
-            self.assertEqual(len(supermemory.notes()), noted, scope)
+    def test_a_memory_scope_that_splits_the_board_s_bank_must_be_changed(self):
+        for scope in (None, "shared"):
+            self.write("supermemory.json", memory_scope=scope)
+            self.assertIsNone(supermemory.problem("space-ops"))
+        for scope in ("user", "Chat "):
+            self.write("supermemory.json", memory_scope=scope)
+            self.assertIn("set it to shared", supermemory.problem("space-ops"))
 
     def test_name_problem(self):
         for name in ("space-ops", "a:b_C-1", "x" * 100):

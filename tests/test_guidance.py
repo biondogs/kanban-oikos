@@ -67,6 +67,13 @@ class RulesTests(GuidanceCase):
 
 
 class SkillTests(GuidanceCase):
+    def test_description_in_every_form_that_front_matter_has(self):
+        for text in ("Paint a door.", '"Paint a door."', "'Paint a door.'", ">\n  Paint\n  a door.", "|-\n  Paint a\n  door.",
+                     "Paint\n  a door.", ">-\n  Paint a door.\nlicense: MIT"):
+            with self.subTest(text):
+                self.board_file("ops", "skills/paint/SKILL.md", f"---\nname: paint\ndescription: {text}\n---\n\ndescription: not this\n")
+                self.assertIn("- paint: Paint a door.\n", self.worker("ops").instructions() + "\n")
+
     def test_worker_is_offered_the_skills_of_its_board_only(self):
         path = self.board_file("ops", "skills/deploy/SKILL.md", skill("deploy"))
         self.board_file("free", "skills/greet/SKILL.md", skill("greet"))

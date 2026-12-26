@@ -52,6 +52,10 @@ def pin(bank: str) -> None:
     pin_env(BANK_ENV, bank)
 
 
+def problem(bank: str) -> str | None:
+    return None
+
+
 def name_problem(bank: str) -> str | None:
     return None
 

@@ -1,13 +1,12 @@
 import importlib.util
 import json
 import os
-import sys
 import threading
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from unittest import mock
 
-from support import LOGGER, ROOT, HermesCase, api, banks, systems
+from support import LOGGER, ROOT, HermesCase, api, banks
 
 honcho = importlib.import_module("kanban_oikos.systems.honcho")
 # Not by its own name, which is also that of the package the real plugin imports.
@@ -16,52 +15,6 @@ stub = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(stub)
 KEY = stub.KEY
 
-# The parts of the real plugin that ours touches, resolving settings in the real one's order.
-CLIENT = '''
-import json
-from dataclasses import dataclass, field
-from agent.secret_scope import get_secret
-from hermes_constants import get_hermes_home
-
-@dataclass
-class HonchoClientConfig:
-    host: str = "hermes"
-    workspace_id: str = "hermes"
-    api_key: str | None = None
-    base_url: str | None = None
-    environment: str = "production"
-    peer_name: str | None = None
-    ai_peer: str = "hermes"
-    enabled: bool = False
-    raw: dict = field(default_factory=dict)
-
-    def bound_config_path(self):
-        return get_hermes_home() / "honcho.json"
-
-    @classmethod
-    def from_env(cls, workspace_id="hermes", host=None):
-        key, url = get_secret("HONCHO_API_KEY"), get_secret("HONCHO_BASE_URL")
-        return cls(workspace_id=workspace_id, api_key=key, base_url=url, enabled=bool(key or url),
-                   environment=get_secret("HONCHO_ENVIRONMENT") or "production")
-
-    @classmethod
-    def from_global_config(cls, host=None, config_path=None):
-        host = host or get_secret("HERMES_HONCHO_HOST") or "hermes"
-        path = get_hermes_home() / "honcho.json"
-        if not path.exists():
-            return cls.from_env(host=host)
-        file = json.loads(path.read_text())
-        block = file.get("hosts", {}).get(host) or {k: v for k, v in file.items() if k != "hosts"}
-        key, url = block.get("apiKey") or get_secret("HONCHO_API_KEY"), block.get("baseUrl")
-        return cls(host, block.get("workspace") or host, key, url, peer_name=block.get("peerName"),
-                   enabled=block.get("enabled", bool(key or url)), raw={"hosts": {host: block}})
-'''
-OAUTH = '''
-def ensure_fresh_token(path, host):
-    fresh = path.with_name("fresh-token")
-    return (fresh.read_text(), True) if fresh.exists() else (None, False)
-'''
-
 
 class HonchoCase(HermesCase):
     def setUp(self):
@@ -69,78 +22,60 @@ class HonchoCase(HermesCase):
         for name in [n for n in os.environ if n.startswith("HONCHO_")]:
             del os.environ[name]
         self.use_provider("honcho")
-        self.plugin = self.root / "plugins" / "honcho"
-        self.plugin.mkdir(parents=True)
-        (self.plugin / "__init__.py").write_text("# register_memory_provider\n")
-        (self.plugin / "client.py").write_text(CLIENT)
-        (self.plugin / "oauth.py").write_text(OAUTH)
 
-    def settings(self, **block):
-        (self.root / "honcho.json").write_text(json.dumps({"hosts": {"hermes": block}}))
+    def settings(self, _boards=None, **block):
+        """honcho.json with the profile's own block and those that the operator added for boards."""
+        (self.root / "honcho.json").write_text(json.dumps({"hosts": {"hermes": block, **(_boards or {})}}))
 
-    def config(self):
-        """What the provider gets when its session starts."""
-        from plugins.memory import import_provider_module
 
-        return import_provider_module("honcho", "client").HonchoClientConfig.from_global_config()
+def board_block(**changes):
+    return {"schemaVersion": 2, "workspace": "board", "apiKey": KEY, "memoryFilesUploaded": "no", **changes}
 
 
 class PinTests(HonchoCase):
-    def test_the_pin_wins_over_every_setting(self):
-        file = {"apiKey": KEY, "baseUrl": "http://own", "peerName": "jo", "workspace": "own"}
-        styles = {
-            "host block": ({"hosts": {"hermes": file}}, {}),
-            "top level": (file, {}),
-            "another host": ({"hosts": {"hermes": file, "work": file}}, {"HERMES_HONCHO_HOST": "work"}),
-            "environment": (None, {"HONCHO_API_KEY": KEY, "HONCHO_BASE_URL": "http://own"}),
-        }
-        for style, (settings, env) in styles.items():
-            with self.subTest(style), mock.patch.dict(os.environ, env):
-                (self.root / "honcho.json").unlink(missing_ok=True)
-                if settings:
-                    (self.root / "honcho.json").write_text(json.dumps(settings))
-                before = self.config()
-                honcho.pin(f"board-{len(style)}")
-                pinned = self.config()
-                self.assertEqual(pinned.workspace_id, f"board-{len(style)}")
-                self.assertEqual(type(pinned).from_env().workspace_id, f"board-{len(style)}")
-                self.assertEqual((pinned.api_key, pinned.base_url, pinned.peer_name, pinned.host),
-                                 (before.api_key, before.base_url, before.peer_name, before.host))
+    def setUp(self):
+        super().setUp()
+        self.write_mapping({"ops": {"bank": "board", "system": "honcho"}})
 
-    def test_the_profile_s_private_notes_are_not_uploaded_to_a_board(self):
-        self.settings(apiKey=KEY)
-        honcho.pin("board")
-        self.assertTrue(self.config().raw["hosts"]["hermes"]["memoryFilesUploaded"])
-        self.assertNotIn("memoryFilesUploaded", (self.root / "honcho.json").read_text())
+    def worker(self):
+        os.environ.pop("HERMES_HONCHO_HOST", None)
+        os.environ.update(HERMES_KANBAN_TASK="t_1", HERMES_KANBAN_BOARD="ops")
+        return self.register()
 
-    def test_a_plugin_that_changed_is_refused_and_left_alone(self):
-        for old, new in (("class HonchoClientConfig", "class Renamed"), ("def from_env", "def renamed"),
-                         ("workspace_id", "renamed"), ("raw", "renamed")):
-            with self.subTest(old):
-                (self.plugin / "client.py").write_text(CLIENT.replace(old, new))
-                self.reload()
-                with self.assertRaises(systems.PinError):
-                    honcho.pin("board")
+    def test_a_worker_gets_the_block_of_its_board(self):
+        self.settings(_boards={"board": board_block()}, apiKey=KEY, workspace="own")
+        self.assertEqual(honcho.session_space(), "own")
+        ctx = self.worker()
+        self.assertEqual((os.environ["HERMES_HONCHO_HOST"], honcho.session_space()), ("board", "board"))
+        with self.assertLogs(LOGGER, "INFO") as logs:
+            ctx.fire("on_session_start")
+        self.assertIn("uses bank 'board'", logs.output[0])
 
-    def test_a_missing_plugin_is_refused(self):
-        (self.plugin / "__init__.py").unlink()
-        with self.assertRaises(systems.PinError):
-            honcho.pin("board")
+    def test_without_a_usable_block_the_agent_keeps_its_own_memory_and_the_reason_is_logged(self):
+        for reason, boards in {"no block hosts.board": {}, '"schemaVersion": 2': {"board": board_block(schemaVersion=1)},
+                               '"workspace": "board"': {"board": board_block(workspace="else")},
+                               "neither apiKey nor baseUrl": {"board": board_block(apiKey="")},
+                               "turned off": {"board": board_block(enabled=False)}}.items():
+            with self.subTest(reason):
+                banks._warned.clear()
+                self.settings(_boards=boards, apiKey=KEY)
+                self.assertIn(reason, honcho.problem("board"))
+                ctx = self.worker()
+                self.assertNotIn("HERMES_HONCHO_HOST", os.environ)
+                with self.assertLogs(LOGGER, "WARNING") as logs:
+                    ctx.fire("on_session_start")
+                self.assertIn(reason, logs.output[0])
 
-    def reload(self):
-        for name in [n for n in sys.modules if n.startswith("_hermes_user_memory.honcho")]:
-            del sys.modules[name]
+    def test_a_chat_is_untouched(self):
+        self.settings(_boards={"board": board_block()}, apiKey=KEY)
+        self.register()
+        self.assertNotIn("HERMES_HONCHO_HOST", os.environ)
 
-    def test_only_a_worker_is_pinned(self):
-        self.settings(apiKey=KEY, workspace="own")
-        self.write_mapping({"ops": {"bank": "board"}})
-        os.environ["HERMES_KANBAN_BOARD"] = "ops"
-        with mock.patch.object(systems, "NAMES", ("hindsight", "honcho")):
-            self.register()
-            self.assertEqual((self.config().workspace_id, honcho.session_space()), ("own", "own"))
-            os.environ["HERMES_KANBAN_TASK"] = "t_1"
-            self.register()
-            self.assertEqual((self.config().workspace_id, honcho.session_space()), ("board", "board"))
+    def test_upload_of_private_notes_to_a_board_is_noted(self):
+        self.settings(_boards={"board": board_block()}, apiKey=KEY)
+        self.assertEqual(honcho.notes(), [])
+        self.settings(_boards={"board": board_block(memoryFilesUploaded=None)}, apiKey=KEY)
+        self.assertRegex(honcho.notes()[0], r"MEMORY\.md .*hosts\.board")
 
 
 class RecordTests(HonchoCase):
@@ -186,8 +121,8 @@ class RecordTests(HonchoCase):
 
     def test_an_old_record_that_cannot_be_deleted_is_an_error(self):
         self.save("t_1", "old")
-        send = honcho.Honcho._send
-        with mock.patch.object(honcho.Honcho, "_send", lambda server, path, payload=None, method=None:
+        send = honcho._send
+        with mock.patch.object(honcho, "_send", lambda server, path, payload=None, method=None:
                                None if method else send(server, path, payload)), self.assertRaises(api.ServerError):
             self.save("t_1", "new")
 
@@ -244,49 +179,46 @@ class FailureTests(HonchoCase):
 
 
 class SettingsTests(HonchoCase):
-    def found(self):
+    def found(self, workspace="board"):
         server = honcho.server()
-        return server.api.url.removesuffix("/v3/workspaces"), server.api.headers.get("Authorization"), server.peer
+        used = server._api(workspace)
+        return used.url.removesuffix("/v3/workspaces"), used.headers.get("Authorization"), server._peer(workspace)
 
-    def test_the_plugin_s_own_settings_are_used(self):
-        self.settings(apiKey=KEY, baseUrl="http://own/v3/", peerName="Jo Ann")
+    def test_records_use_the_board_s_block_and_without_one_the_profile_s(self):
+        own = {"apiKey": KEY, "baseUrl": "http://own/v3/", "peerName": "Jo Ann"}
+        self.settings(**own)
         self.assertEqual(self.found(), ("http://own", f"Bearer {KEY}", "Jo-Ann"))
+        self.settings(_boards={"board": board_block(apiKey="other", baseUrl="http://board", peerName="Al")}, **own)
+        self.assertEqual(self.found(), ("http://board", "Bearer other", "Al"))
+        self.assertEqual(self.found("elsewhere")[0], "http://own")
 
-    def test_the_url_falls_back_as_in_the_plugin(self):
-        self.settings(apiKey=KEY)
-        self.assertEqual(self.found()[0], "https://api.honcho.dev")
-        (self.root / "config.yaml").write_text(json.dumps({"honcho": {"base_url": "http://yaml"}}))
-        self.assertEqual(self.found()[0], "http://yaml")
+    def test_named_profile_has_a_block_of_its_name(self):
+        home = self.use_profile("al.ice")
+        (home / "honcho.json").write_text(json.dumps({"hosts": {"hermes_al_ice": {"apiKey": KEY, "baseUrl": "http://alice"}}}))
+        self.register()
+        self.assertEqual(self.found()[0], "http://alice")
 
-    def test_a_local_environment_is_not_sent_to_the_cloud(self):
-        os.environ.update(HONCHO_API_KEY=KEY, HONCHO_ENVIRONMENT="local")
-        self.assertEqual(self.found()[0], "http://localhost:8000")
+    def test_environment_and_defaults(self):
+        os.environ["HONCHO_API_KEY"] = KEY
+        self.assertEqual(self.found(), ("https://api.honcho.dev", f"Bearer {KEY}", f"uid-{os.getuid()}"))
+        os.environ["HONCHO_URL"] = "http://env"
+        self.assertEqual(self.found()[0], "http://env")
 
-    def test_a_server_without_a_key_and_a_user_without_a_name(self):
-        self.settings(baseUrl="http://own")
-        self.assertEqual(self.found(), ("http://own", None, f"uid-{os.getuid()}"))
-
-    def test_a_signed_in_profile_uses_a_fresh_token(self):
-        self.settings(apiKey="expired")
-        (self.root / "fresh-token").write_text("fresh")
-        self.assertEqual(self.found()[1], "Bearer fresh")
-
-    def test_a_profile_that_cannot_use_honcho_saves_nothing_and_is_noted(self):
+    def test_a_profile_that_cannot_use_honcho_saves_nothing_and_warns(self):
         for block in ({}, {"apiKey": KEY, "enabled": False}):
             with self.subTest(block):
                 self.settings(**block)
                 banks._warned.clear()
                 with self.assertLogs(LOGGER, "WARNING"):
                     self.assertIsNone(honcho.server())
-                self.assertEqual(len(honcho.notes()), 1)
-        self.settings(apiKey=KEY)
-        self.assertEqual(honcho.notes(), [])
 
     def test_name_problem(self):
         for name in ("ops", "Ops_1-a", "a" * 512):
             self.assertIsNone(honcho.name_problem(name))
         for name in ("", "ops memory", "ops.memory", "ops/1", "\u00e9", "ops\n", "a" * 513):
             self.assertIn("512", honcho.name_problem(name) or "", name)
+        for name in ("hermes", "hermes_alice"):
+            self.assertIn("profiles", honcho.name_problem(name))
 
 
 if __name__ == "__main__":

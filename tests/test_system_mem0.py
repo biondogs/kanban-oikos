@@ -1,31 +1,16 @@
 import json
 import os
-import types
 import unittest
 from unittest import mock
 
 import support
-from hermes_constants import get_hermes_home
 from kanban_oikos.systems import mem0
 from stubs import mem0 as stub
-from support import LOGGER, api, systems
+from support import LOGGER, api, banks
 
 
 def item(card, text):
     return {"content": text, "document_id": f"kanban:ops:{card}", "tags": ["board:ops", "kanban"]}
-
-
-def fake_provider():
-    """The user id by the real plugin's order: mem0.json, then the environment, then what Hermes passes."""
-    def load_config():
-        path = get_hermes_home() / "mem0.json"
-        file = json.loads(path.read_text()) if path.exists() else {}
-        env = os.environ.get("MEM0_USER_ID")
-        return {"agent_id": "hermes", **({"user_id": env} if env else {}), **{k: v for k, v in file.items() if v}}
-
-    module = types.ModuleType("fake_mem0")
-    module._load_config = load_config
-    return module
 
 
 class Mem0Case(support.HermesCase):
@@ -42,53 +27,37 @@ class Mem0Case(support.HermesCase):
 class PinTests(Mem0Case):
     def setUp(self):
         super().setUp()
-        self.provider = fake_provider()
-        for patch in (mock.patch("plugins.memory.import_provider_module", lambda name: self.provider),
-                      mock.patch.object(systems, "NAMES", ("hindsight", "mem0"))):
-            patch.start()
-            self.addCleanup(patch.stop)
         self.write_mapping({"ops": {"bank": "ops-memory", "system": "mem0"}})
 
-    def session_user(self):
-        configured = self.provider._load_config().get("user_id")
-        return configured if configured not in (None, "hermes-user") else "uid"
-
-    def test_board_wins_over_every_setting_of_the_profile(self):
+    def worker(self):
         os.environ.update(HERMES_KANBAN_TASK="t_1", HERMES_KANBAN_BOARD="ops")
-        for in_file in ({}, {"user_id": "own"}, {"user_id": "hermes-user"}):
-            for in_env in ("", "own-env"):
-                with self.subTest(file=in_file, env=in_env):
-                    self.provider = fake_provider()
-                    self.configure(**in_file)
-                    os.environ["MEM0_USER_ID"] = in_env
-                    self.register()
-                    self.assertEqual(self.session_user(), "ops-memory")
-                    self.assertEqual(mem0.session_space(), "ops-memory")
-                    self.assertEqual(self.provider._load_config()["agent_id"], "hermes")
+        return self.register()
 
-    def test_chat_is_untouched(self):
-        self.configure(user_id="own")
-        load = self.provider._load_config
+    def test_board_wins_over_the_profile_s_user_in_the_environment(self):
+        for own in ("", "own-env"):
+            with self.subTest(own):
+                os.environ["MEM0_USER_ID"] = own
+                self.worker()
+                self.assertEqual((os.environ["MEM0_USER_ID"], mem0.session_space()), ("ops-memory", "ops-memory"))
+                self.assertIsNone(mem0.problem("ops-memory"))
+
+    def test_a_user_id_in_the_file_is_named_as_the_reason(self):
+        for in_file in ("own", "hermes-user"):
+            with self.subTest(in_file):
+                banks._warned.clear()
+                self.configure(user_id=in_file)
+                self.assertIn("mem0.json", mem0.problem("ops-memory"))
+                with self.assertLogs(LOGGER, "WARNING") as logs:
+                    self.worker().fire("on_session_start")
+                self.assertIn("mem0.json", logs.output[0])
+        self.configure(user_id="")
+        self.assertIsNone(mem0.problem("ops-memory"))
+
+    def test_chat_is_untouched_and_drops_what_a_worker_set(self):
         self.register()
-        self.assertIs(self.provider._load_config, load)
         self.assertNotIn("MEM0_USER_ID", os.environ)
-
-    def test_process_started_by_a_worker_drops_the_inherited_user(self):
         mem0.pin("ops-memory")
-        self.provider = fake_provider()
         self.register()
-        self.assertEqual(self.session_user(), "uid")
-
-    def test_changed_or_missing_plugin_is_a_pin_error(self):
-        def missing(name):
-            raise ImportError("private detail")
-
-        del self.provider._load_config
-        with self.assertRaises(systems.PinError):
-            mem0.pin("ops-memory")
-        with mock.patch("plugins.memory.import_provider_module", missing), self.assertRaises(systems.PinError) as caught:
-            mem0.pin("ops-memory")
-        self.assertNotIn("private detail", str(caught.exception))
         self.assertNotIn("MEM0_USER_ID", os.environ)
 
     def test_names_that_would_lead_elsewhere_are_refused(self):
@@ -179,13 +148,13 @@ class SettingsTests(Mem0Case):
             self.assertEqual(len(logs.records), 1)
 
     def test_session_space_without_a_board(self):
-        self.assertRegex(mem0.session_space(), r"^[us]id:")
+        self.assertEqual(mem0.session_space(), "chosen by Hermes")
         os.environ["MEM0_USER_ID"] = "env"
         self.assertEqual(mem0.session_space(), "env")
         self.configure(user_id="file")
         self.assertEqual(mem0.session_space(), "file")
         self.configure(user_id="hermes-user")
-        self.assertRegex(mem0.session_space(), r"^[us]id:")
+        self.assertEqual(mem0.session_space(), "chosen by Hermes")
 
     def test_only_local_storage_is_noted(self):
         self.configure(host="http://file", user_id="own")

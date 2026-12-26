@@ -22,7 +22,7 @@ from pathlib import Path
 from typing import Annotated
 from urllib.parse import quote, unquote
 
-from hermes_sdk import HookContext, Plugin, ToolError, turn
+from hermes_sdk import HookContext, Plugin, ToolCall, ToolError, turn
 from hermes_sdk.hooks import AddContext, TurnInput
 from pydantic import Field
 
@@ -48,11 +48,7 @@ class Skill:
     name: str
     path: Path
     text: str
-    frontmatter: dict
-
-    @property
-    def description(self) -> str:
-        return " ".join(str(self.frontmatter["description"]).split())
+    description: str
 
 
 def read_text(path: Path) -> str:
@@ -65,12 +61,20 @@ def read_text(path: Path) -> str:
 def parse_skill(name: str, path: Path, text: str) -> Skill:
     if not SKILL_NAME.fullmatch(name):
         raise GuidanceError(f"skill name {name!r} may hold only letters, digits, - and _")
-    frontmatter = host.front_matter(text)
-    if not str(frontmatter.get("description") or "").strip():
+    description = _description(text)
+    if not description:
         raise GuidanceError(f"skill {name!r} has no front matter with a description")
     if len(text) > MAX_SKILL:
         raise GuidanceError(f"skill {name!r} has more than {MAX_SKILL} characters")
-    return Skill(name, path, text, frontmatter)
+    return Skill(name, path, text, description)
+
+
+def _description(text: str) -> str:
+    """The description in a skill's front matter, on one line; "" when there is none."""
+    front = re.match(r"\ufeff?---[ \t]*\r?\n(.*?)\r?\n---[ \t]*(?:\r?\n|$)", text, re.DOTALL)
+    found = front and re.search(r"^description:[ \t]*(?:[>|][+-]?[ \t]*$)?(.*(?:\n[ \t]+.*)*)", front[1], re.MULTILINE)
+    value = " ".join(found[1].split()) if found else ""
+    return value[1:-1].strip() if len(value) > 1 and value[0] == value[-1] and value[0] in "\"'" else value
 
 
 @dataclass(frozen=True)
@@ -219,10 +223,11 @@ def add_skills(ctx: HookContext, event: TurnInput) -> AddContext | None:
 
 
 @group.tool(available=in_worker, toolset="kanban_oikos")
-def kanban_board_skill(name: Annotated[str, Field(description="The skill's name, as your instructions list it.")]):
+def kanban_board_skill(call: ToolCall, name: Annotated[str, Field(description="The skill's name, as your instructions list it.")]):
     """Read a skill of the kanban board you are working on. Your instructions list the board's skills."""
     try:
-        skill = Guidance(given.board).skill(name)
+        with host.serving(call.services):
+            skill = Guidance(given.board).skill(name)
     except GuidanceError as exc:
         return ToolError(str(exc))
     return {"name": skill.name, "content": skill.text, "folder": str(skill.path.parent)}

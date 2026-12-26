@@ -5,7 +5,6 @@ import unittest
 from unittest import mock
 
 from support import LOGGER, HermesCase, StubServer, api, systems  # isort: skip  (it makes the next two importable)
-from agent.runtime_scope import bind_profile_scope
 from kanban_oikos.systems import openviking
 from stubs.openviking import KEY, Stub
 
@@ -23,6 +22,10 @@ class OpenVikingCase(HermesCase):
         (self.root / "config.yaml").write_text(json.dumps({
             "memory": {"provider": "openviking", "openviking": settings}, "mcp_servers": _mcp or {}}))
         (self.root / ".env").write_text(_env)
+        # Hermes loads it into the environment of every process of the profile.
+        for name in [n for n in os.environ if n.startswith("OPENVIKING_")]:
+            del os.environ[name]
+        os.environ.update(line.split("=", 1) for line in _env.splitlines())
 
     def link(self, _env="", _settings=None, **values):
         path = self.root / "ovcli.conf.mine"
@@ -30,8 +33,7 @@ class OpenVikingCase(HermesCase):
         self.configure(_env, use_ovcli_config=True, ovcli_config_path=str(path), **_settings or {})
 
     def connection(self):
-        with bind_profile_scope(str(self.root)):
-            return openviking.connection()
+        return openviking.connection()
 
 
 class PinTests(OpenVikingCase):
@@ -51,18 +53,15 @@ class PinTests(OpenVikingCase):
                        lambda: self.link(api_key="root", root_api_key="root", account="own"),
                        lambda: self.configure("OPENVIKING_API_KEY=root\n", account="own")):
             set_up()
-            os.environ.pop("OPENVIKING_ACCOUNT", None)
-            with bind_profile_scope(str(self.root)):
-                self.assertEqual(openviking.session_space(), "own")
-                self.worker()
-                self.assertEqual(openviking.session_space(), "space-ops")
+            self.assertEqual(openviking.session_space(), "own")
+            self.worker()
+            self.assertEqual(openviking.session_space(), "space-ops")
+            self.assertIsNone(openviking.problem("space-ops"))
 
     def assert_refused(self, reason):
-        with bind_profile_scope(str(self.root)), self.assertRaises(systems.PinError) as caught:
-            openviking.pin("space-ops")
-        self.assertIn(reason, str(caught.exception))
-        self.assertNotIn("private", str(caught.exception))
-        self.assertNotIn("OPENVIKING_ACCOUNT", os.environ)
+        found = openviking.problem("space-ops") or ""
+        self.assertIn(reason, found)
+        self.assertNotIn("private", found)
 
     def test_account_in_the_env_file_is_refused_even_when_empty(self):
         for value in ("private-own", ""):
@@ -179,21 +178,15 @@ class RecordTests(OpenVikingCase):
 
 class NoteTests(OpenVikingCase):
     def notes(self):
-        with bind_profile_scope(str(self.root)):
-            return "\n".join(openviking.notes())
+        return "\n".join(openviking.notes())
 
     def test_only_the_queue_is_noted_for_a_profile_that_boards_can_use(self):
         self.configure(account="own")
         self.assertRegex(self.notes(), r"^turns queued .* next session$")
 
-    def test_every_setting_that_beats_the_board_is_noted(self):
-        self.configure("OPENVIKING_ACCOUNT=own\n", {"openviking": {"url": "http://x/mcp"}})
-        self.assertRegex(self.notes(), r"(?s)\.env.*mcp_servers\.openviking.*queued")
-        self.configure(deployment="quick_local")
-        self.assertIn("quick_local", self.notes())
-        self.configure("OPENVIKING_API_KEY=private-key\n")
-        self.assertIn("API key", self.notes())
-        self.assertNotIn("private-key", self.notes())
+    def test_tools_with_an_account_of_their_own_are_noted(self):
+        self.configure("", {"openviking": {"url": "http://x/mcp"}})
+        self.assertRegex(self.notes(), r"(?s)mcp_servers\.openviking.*queued")
 
     def test_name_problem(self):
         for name in ("ops", "Ops-1_a.b@c"):

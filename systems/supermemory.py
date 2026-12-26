@@ -72,6 +72,13 @@ def pin(space: str) -> None:
     pin_env(NAMESPACE_ENV, space)
 
 
+def problem(space: str) -> str | None:
+    scope = str(profile_config().get("memory_scope") or "").strip().lower()
+    if scope not in ("user", "chat"):
+        return None
+    return f"memory_scope {scope} splits the board's bank by {scope}, so the agent does not see the board's records; set it to shared"
+
+
 def name_problem(space: str) -> str | None:
     """The plugin would rewrite any other name, and two banks could become one."""
     if re.fullmatch(r"[a-zA-Z0-9_:-]{1,100}", space):
@@ -102,7 +109,4 @@ def session_space() -> str:
 
 
 def notes() -> list[str]:
-    scope = str(profile_config().get("memory_scope") or "").strip().lower()
-    if scope not in ("user", "chat"):
-        return []
-    return [f"memory_scope {scope} splits the board's namespace by {scope}, so the agent may not see the board's records; use shared"]
+    return []

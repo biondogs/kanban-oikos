@@ -2,7 +2,7 @@
 
 ## Requirements
 
-- Hermes 1.1.1 or later (tested on 1.1.1), and `git`.
+- Hermes 1.1.1 or later, and `git`. The `hermes` command must be on the PATH, as Hermes' installer leaves it.
 - A supported memory plugin, set up in each profile that works cards (`hermes memory setup`): Hindsight 2.0.0 in mode `cloud`
   or `local_external`, or one of the other [memory systems](README.md#memory-systems).
 
@@ -35,14 +35,66 @@ A mapping change needs no restart.
 While a card is worked, the board's bank replaces the profile's own bank. If the agent should still read its own bank,
 add that bank to `recall_additional_banks` in the profile's `hindsight/config.json`.
 
-## 3. Check it
+## 3. Connect the memory system
+
+**Hindsight needs nothing here**; go on to step 4. The other systems need one step, in every profile that works the board's cards.
+Settings are in the profile's folder: `~/.hermes` for the default profile, `~/.hermes/profiles/<name>` for others.
+
+An agent can do this with you: ask it to read the skill `kanban-oikos:connect`.
+
+### supermemory
+
+Set `memory_scope` to `shared` in `supermemory/config.json`. Setup chooses `user`, which splits every bank by user.
+
+### mem0
+
+Only a self-hosted server works. Setup writes a `user_id` to `mem0.json`, and it beats the board's bank. Remove it there, and keep
+the profile's own memory with a line in the profile's `.env`:
+
+```
+MEM0_USER_ID=<the old user_id>
+```
+
+### OpenViking
+
+The profile needs the root key of a server in `trusted` mode, or a server in `dev` mode. If its `.env` has `OPENVIKING_ACCOUNT`, remove
+that line and keep the value with:
+
+```bash
+hermes -p <profile> config set memory.openviking.account <the old value>
+```
+
+### Honcho
+
+Add a block for each board to `honcho.json`. Copy the profile's own block (`hermes`, or `hermes_<profile>`), name it like the board's
+bank, and change `workspace` and `memoryFilesUploaded`:
+
+```json
+{
+  "hosts": {
+    "hermes": { "schemaVersion": 2, "workspace": "mine", "apiKey": "...", "peerName": "ana" },
+    "ops-memory": { "schemaVersion": 2, "workspace": "ops-memory", "apiKey": "...", "peerName": "ana", "memoryFilesUploaded": "no" }
+  }
+}
+```
+
+- `memoryFilesUploaded` keeps the profile's private `MEMORY.md` out of the board's workspace.
+- Use an API key that is not limited to one workspace. A block that holds a sign-in (OAuth) cannot be copied.
+- Bank names have only letters, digits, `-` and `_`, and do not begin with `hermes`.
+
+### Holographic and other systems
+
+They cannot be pointed at a board's bank. Use a Hermes profile per board, so that each agent's memory belongs to one board. Its
+cards can still be saved to a bank in one of the systems above, if the profile has the settings for it.
+
+## 4. Check it
 
 ```bash
 hermes kanban-oikos check
 ```
 
-It exits 1 and prints `MISSING` lines when a profile lacks this plugin, cannot save its cards, or uses Hindsight without
-having it installed, or when a bank does not exist. `note` lines are not faults.
+It exits 1 and prints `MISSING` lines when a profile lacks this plugin, cannot save its cards, or still needs a step from above, or
+when a bank does not exist. `note` lines are not faults.
 
 After a card has run, the profile's log shows both sides:
 
@@ -58,7 +110,7 @@ No `kanban-oikos` line, although the bank is right, means that Hermes gave up on
 a plugin has 10 seconds, which an overloaded machine can exceed. The card is then not saved until the next save on that board
 or `sync`. Raise the limit with `hermes -p <profile> config set plugins.load_timeout_seconds 60`.
 
-## 4. Give boards rules and skills (optional)
+## 5. Give boards rules and skills (optional)
 
 ```bash
 hermes kanban-oikos rules ops --from ops-rules.md
@@ -66,7 +118,7 @@ hermes kanban-oikos add-skill ops ./skills/deploy
 hermes kanban-oikos suggestions    # what agents suggest, for you to approve or reject
 ```
 
-## 5. Save older cards (optional)
+## 6. Save older cards (optional)
 
 ```bash
 hermes kanban-oikos sync --dry-run --all   # list them
@@ -79,5 +131,4 @@ hermes kanban-oikos sync --all             # save them; each card costs model ti
 hermes -p <profile> plugins remove kanban-oikos
 ```
 
-The mapping, receipts, rules, skills and suggestions stay in `~/.hermes/plugin-data/kanban-oikos` until you delete them, and so
-do Holographic banks.
+The mapping, receipts, rules, skills and suggestions stay in `~/.hermes/plugin-data/kanban-oikos` until you delete them.

@@ -1,5 +1,5 @@
 name: kanban-oikos
-version: 0.4.0
+version: 0.5.0
 requires_hermes: ">=1.1.1"
 description: Each kanban board's workers use the board's own memory (Hindsight or another memory system), and every finished or blocked card is saved to it
 optional_env:
@@ -7,6 +7,10 @@ optional_env:
   - HINDSIGHT_API_URL
   - HINDSIGHT_MODE
   - HINDSIGHT_BANK_ID
+  - HERMES_HONCHO_HOST
+  - HONCHO_API_KEY
+  - HONCHO_BASE_URL
+  - HONCHO_URL
   - MEM0_API_KEY
   - MEM0_HOST
   - MEM0_MODE

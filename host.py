@@ -1,158 +1,143 @@
-"""What this plugin needs from Hermes and hermes_sdk does not offer.
+"""Everything this plugin asks Hermes for, by two public ways: the SDK's services, and `hermes` commands that print JSON.
 
-No other module imports Hermes itself, so this file is the exact list of what a Hermes release can break. Each function
-imports what it calls when it is called, which keeps the plugin quick to load.
-
-The SDK has no access to kanban boards, to the settings of other profiles or of a memory provider, or to another
-plugin's module.
+The SDK has no access to kanban boards or to config.yaml. Hermes' own commands do, for any board and any profile.
 """
 
 from __future__ import annotations
 
-from contextlib import AbstractContextManager
+import json
+import os
+import re
+import shutil
+import subprocess
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from pathlib import Path
-from types import ModuleType
+from typing import Any
+
+from hermes_sdk import Services
+
+TIMEOUT = 30.0
+
+# One gateway process can serve several profiles, so each call brings the services of its own.
+_serving: ContextVar[Services | None] = ContextVar("kanban_oikos_services", default=None)
+_started: Services | None = None
+
+
+class HermesError(Exception):
+    """A `hermes` command failed. The message is safe to log: it holds no card text or setting."""
+
+
+def start(services: Services) -> None:
+    """What to use outside a call that brings its own."""
+    global _started
+    _started = services
+
+
+@contextmanager
+def serving(services: Services) -> Iterator[None]:
+    token = _serving.set(services)
+    try:
+        yield
+    finally:
+        _serving.reset(token)
+
+
+def _services() -> Services:
+    found = _serving.get() or _started
+    if found is None:
+        raise RuntimeError("the plugin was not started by Hermes")
+    return found
+
+
+# The profile
+
+
+def home() -> Path:
+    return _services().profile_home
+
+
+def active_profile() -> str:
+    return _services().profile
+
+
+def profiles() -> tuple[str, ...]:
+    return _services().profiles.names
+
+
+def secret(name: str) -> str | None:
+    """A setting from the profile's environment. Only names that plugin.yaml lists are available."""
+    return _services().secrets.get(name)
+
+
+def redact(text: str) -> str:
+    return _services().redaction.redact(text)
+
+
+def env_file() -> dict[str, str]:
+    """What the profile's own .env sets, without the environment of this process."""
+    try:
+        text = (home() / ".env").read_text(encoding="utf-8-sig")
+    except (OSError, UnicodeDecodeError):
+        return {}
+    found = re.findall(r"^[ \t]*(?:export[ \t]+)?(\w+)[ \t]*=[ \t]*(.*?)[ \t]*$", text, re.MULTILINE)
+    return {name: value.strip("\"'") for name, value in found}
+
+
+# Commands
+
+
+def hermes(*args: str, profile: str | None = None) -> Any:
+    """What a `hermes` command prints as a JSON object or list."""
+    program = shutil.which("hermes")
+    if program is None:
+        raise HermesError("the hermes command is not on the PATH")
+    try:
+        done = subprocess.run([program, "-p", profile or active_profile(), *args], capture_output=True, text=True,
+                              encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL, timeout=TIMEOUT, check=False)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise HermesError(f"hermes {args[0]}: {type(exc).__name__}") from None
+    if done.returncode:
+        raise HermesError(f"hermes {args[0]} exited with {done.returncode}")
+    # Another plugin may print a line of its own before the answer.
+    for start in re.finditer(r"^[\[{]", done.stdout, re.MULTILINE):
+        try:
+            return json.JSONDecoder().raw_decode(done.stdout, start.start())[0]
+        except ValueError:
+            continue
+    raise HermesError(f"hermes {args[0]} printed no JSON")
+
+
+def setting(key: str) -> dict:
+    """A section of the profile's config.yaml, {} when it is not set or cannot be read."""
+    try:
+        found = hermes("config", "get", key, "--json")
+    except HermesError:
+        return {}
+    return found if isinstance(found, dict) else {}
+
 
 # Boards
 
 
 def kanban_home() -> Path:
     """The folder that every profile of the machine shares for its boards."""
-    from hermes_cli.kanban_db import kanban_home
-
-    return kanban_home()
+    if override := os.environ.get("HERMES_KANBAN_HOME", "").strip():
+        return Path(override).expanduser()
+    profile = home()
+    return profile.parent.parent if profile.parent.name == "profiles" else profile
 
 
 def boards() -> list[str]:
-    from hermes_cli.kanban_db import list_boards
-
-    return [b["slug"] for b in list_boards(include_archived=False)]
+    return [b["slug"] for b in hermes("kanban", "boards", "list", "--json")]
 
 
-def board_exists(board: str) -> bool:
-    from hermes_cli.kanban_db import kanban_db_path
-
-    return kanban_db_path(board=board).exists()
-
-
-def open_board(board: str) -> AbstractContextManager:
-    from hermes_cli.kanban_db_connect import connect_closing
-
-    return connect_closing(board=board)
+def cards(board: str) -> list[dict]:
+    """Every card of the board, archived ones included, without events and runs."""
+    return hermes("kanban", "--board", board, "list", "--archived", "--json")
 
 
-def tasks(conn) -> list:
-    from hermes_cli.kanban_db import list_tasks
-
-    return list_tasks(conn, include_archived=True)
-
-
-def task(conn, task_id: str):
-    from hermes_cli.kanban_db import get_task
-
-    return get_task(conn, task_id)
-
-
-def events(conn, task_id: str) -> list:
-    from hermes_cli.kanban_db import list_events
-
-    return list_events(conn, task_id)
-
-
-def latest_run(conn, task_id: str):
-    from hermes_cli.kanban_db import latest_run
-
-    return latest_run(conn, task_id)
-
-
-def redact(text: str) -> str:
-    """Hermes' redaction for text that is kept. Unlike the SDK's it cannot be turned off, and it needs no services."""
-    from hermes_cli.kanban_db import redact_review_value
-
-    return redact_review_value(text)
-
-
-# Profiles and their settings
-
-
-def profile_home(name: str) -> str | None:
-    """None when there is no profile of this name on the machine."""
-    from hermes_cli.profiles import resolve_profile_env
-
-    try:
-        return resolve_profile_env(name)
-    except (FileNotFoundError, ValueError):
-        return None
-
-
-def profile_scope(home: str) -> AbstractContextManager:
-    """Within it, every function here answers for the profile at *home*."""
-    from agent.runtime_scope import bind_profile_scope
-
-    return bind_profile_scope(home)
-
-
-def active_profile() -> str:
-    from hermes_cli.profiles import get_active_profile_name
-
-    return get_active_profile_name()
-
-
-def home() -> Path:
-    from hermes_constants import get_hermes_home
-
-    return get_hermes_home()
-
-
-def config() -> dict:
-    """The profile's config.yaml with Hermes' defaults."""
-    from hermes_cli.config import load_config
-
-    return load_config()
-
-
-def secret(name: str) -> str | None:
-    """An environment setting of the profile, None when it has none."""
-    from agent.secret_scope import UnscopedSecretError, get_secret
-
-    try:
-        return get_secret(name)
-    except UnscopedSecretError:
-        return None
-
-
-def unscoped_secret_error() -> type[Exception]:
-    """What a memory plugin raises when it reads a secret and Hermes has not said for which profile."""
-    from agent.secret_scope import UnscopedSecretError
-
-    return UnscopedSecretError
-
-
-def env_file_settings() -> dict:
-    """What the profile's own .env and secret sources set, without the environment of this process."""
-    from agent.secret_scope import build_profile_secret_scope
-
-    return build_profile_secret_scope(home())
-
-
-def os_user() -> str:
-    """The user id that Hermes gives a memory provider outside messaging platforms."""
-    from gateway.session_worker_reservation import owner_worker_subject
-
-    return owner_worker_subject()
-
-
-def front_matter(text: str) -> dict:
-    from agent.skill_utils import parse_frontmatter
-
-    return parse_frontmatter(text)[0]
-
-
-# Memory providers
-
-
-def provider_module(name: str, module: str | None = None) -> ModuleType:
-    """The module that Hermes itself uses for this memory plugin. Raises ImportError when it is not installed."""
-    from plugins.memory import import_provider_module
-
-    return import_provider_module(name, module) if module else import_provider_module(name)
+def card(board: str, card_id: str) -> dict:
+    """{"task": ..., "events": [...], "runs": [...]}, oldest first."""
+    return hermes("kanban", "--board", board, "show", card_id, "--json")

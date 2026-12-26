@@ -34,42 +34,40 @@ tests only); not yet on Windows. Installation: [`INSTALL.md`](INSTALL.md).
 board's records go; without `--system` it is Hindsight. While an agent works a card, its own memory system is used, pointed at
 a bank of the same name. Agents of one board share a memory only if they use the board's system.
 
-| `--system` | A bank is a | Needs | Limits |
+| `--system` | A bank is a | You connect it by | Limits |
 |---|---|---|---|
-| `hindsight` | bank | mode `cloud` or `local_external` | see above |
-| `holographic` | database file, shared by the machine's profiles | the plugin's `scope` left at `profile` | one machine only |
-| `honcho` | workspace | a key that is not limited to one workspace | `honcho_search` does not find card records; they reach the agent through what Honcho concludes from them |
-| `mem0` | user id | a self-hosted server | no records with Mem0 Cloud or mode `oss` |
-| `openviking` | account | a root key on a `trusted` server, or a `dev` server | does not work with a user's API key, nor with `OPENVIKING_ACCOUNT` in the profile's `.env` or `quick_local`; turns queued while the server is down go to the next session's account |
-| `supermemory` | namespace | an API key, hosted or self-hosted | with `memory_scope` `user` (the setup's default) or `chat` the agent may not see the board's records: use `shared`; records are found by searching, automatic recall does not bring them up |
+| `hindsight` | bank | nothing | mode `cloud` or `local_external`; see above |
+| `supermemory` | namespace | setting `memory_scope` to `shared` | records are found by searching, automatic recall does not bring them up |
+| `mem0` | user id | moving `user_id` from `mem0.json` to `.env` | a self-hosted server; no records with Mem0 Cloud or mode `oss` |
+| `openviking` | account | keeping `OPENVIKING_ACCOUNT` out of `.env` | a root key on a `trusted` server, or a `dev` server; not a user's API key or `quick_local`; turns queued while the server is down go to the next session's account |
+| `honcho` | workspace | adding a block per board to `honcho.json` | an API key that is not limited to one workspace; `honcho_search` does not find card records, they reach the agent through what Honcho concludes from them |
 
-`check` reports these cases for each profile. When a session cannot be pointed at the board's bank, the log says so, and the
-agent keeps its own memory; the card record is saved all the same where the settings allow it.
+[`INSTALL.md`](INSTALL.md#3-connect-the-memory-system) has the steps. `check` names a step that is missing. Until it is done the agent
+keeps its own memory while it works the board's cards, and its log says why; the cards are saved all the same.
 
-Holographic, Honcho and mem0 have no setting that always wins, so in a worker process the plugin replaces the function with which
-their Hermes plugins read their settings. A new version of such a plugin can break this; the log then says so.
-
-Agents with any other memory system, or none, can work the cards. Their cards are saved if the profile also has the settings
-of the board's system.
+**Any other system**, such as Holographic, cannot be pointed at a board's bank by a plugin. Its agents can work the cards, and
+their cards are saved if the profile also has the settings of the board's system. To give such agents a memory per board, use a
+Hermes profile per board.
 
 ## What it touches
 
 - **Network:** card records go to the server that the active profile already uses for the board's memory system, and nowhere
   else. For Hindsight that is the address in `hindsight/config.json` or `HINDSIGHT_API_URL`, else
-  `api.hindsight.vectorize.io` in cloud mode or `localhost:8888`. Holographic is a local file.
-  A record holds the board, card id, outcome, title, agent, summary or reason, and card text. No telemetry.
+  `api.hindsight.vectorize.io` in cloud mode or `localhost:8888`. A record holds the board, card id, outcome, title, agent,
+  summary or reason, and card text. No telemetry.
 - **Credentials:** it uses the key that memory system already has, from the place its own plugin reads: for Hindsight
   `api_key` in the profile's `hindsight/config.json`, else `HINDSIGHT_API_KEY` through Hermes.
   The key goes only to that server; it is never stored, logged or shown, and redirects are refused.
-- **Reads outside its own data:** Hermes' kanban databases (read-only), and, for `check`, the `config.yaml`, plugin
-  folders and memory settings of the profiles that work the boards.
-- **Writes:** its mapping, receipts, rules, skills and suggestions in `<kanban home>/plugin-data/kanban-oikos/`. Holographic
-  banks are there too. In a worker process it sets the variable that chooses the bank, such as `HINDSIGHT_BANK_ID`.
+- **Runs Hermes' own command line:** the SDK has no access to kanban boards or `config.yaml`, so the plugin runs `hermes kanban`
+  (`boards list`, `list`, `show`), `hermes config get`, `hermes plugins list` and its own `profile` command, each with `--json` or
+  JSON output, and only to read. It runs no other program and no shell.
+- **Reads outside its own data:** the memory settings files of the active profile, and its `.env` for the names of settings that
+  stand in the way of a board's bank.
+- **Writes:** its mapping, receipts, rules, skills and suggestions in `<kanban home>/plugin-data/kanban-oikos/`. In a worker process
+  it sets the variables that choose the bank: `HINDSIGHT_BANK_ID`, `MEM0_USER_ID`, `OPENVIKING_ACCOUNT`, `SUPERMEMORY_NAMESPACE` and,
+  when `honcho.json` has the board's block, `HERMES_HONCHO_HOST`.
 - **Instructions:** a board's rules and always-on skills go into the requests of the workers of that board.
-- **Nothing else:** no shell commands, background processes, dependencies or self-updates.
-- **Internal Hermes modules:** the SDK has no access to kanban boards, to other profiles' settings or to another plugin's
-  module. Everything this plugin needs from there goes through [`host.py`](host.py), the exact list of what a Hermes release
-  can break.
+- **Nothing else:** no background processes, dependencies or self-updates. It uses only the public SDK; no internal Hermes module.
 
 ## Commands
 
@@ -80,6 +78,7 @@ hermes kanban-oikos set-default <bank>         # bank of every unmapped board
 hermes kanban-oikos show
 hermes kanban-oikos check                      # exit 1 if anything is missing
 hermes kanban-oikos sync [--board B] [--dry-run] [--all]
+hermes -p <profile> kanban-oikos profile [--bank B] [--system S]   # what a profile lacks for a bank, as JSON
 ```
 
 The commands for rules and skills are [below](#rules-and-skills).
@@ -94,7 +93,10 @@ The commands for rules and skills are [below](#rules-and-skills).
   again whose receipt names another bank, for example after a board got a new one. It uses the settings of the active profile;
   for a board in a system that only another profile uses, run it with `hermes -p <profile>`.
 
-The read-only `kanban_memory_bank` tool shows agents the mapping, the session's bank and the last 5 saved cards.
+- `profile` is how `check` asks each profile. It is of use in scripts.
+
+The read-only `kanban_memory_bank` tool shows agents the mapping, the session's bank and the last 5 saved cards. The skill
+`kanban-oikos:connect` ([read it](skills/connect/SKILL.md)) tells an agent how to set all this up for you.
 
 ## Rules and skills
 
@@ -133,9 +135,9 @@ normally `~/.hermes`):
 }
 ```
 
-`system` is optional. `mapped_at` is when the board got this bank. The commands maintain it. The mapping is read when a worker starts and
-whenever a card is closed, so a change needs no gateway restart. One invalid entry disables the whole mapping, with one
-warning.
+`system` is optional. `mapped_at` is when the board got this bank. The commands maintain it. The mapping is read when a worker
+starts and whenever a card is closed, so a change needs no gateway restart. One invalid entry disables the whole mapping, with
+one warning.
 
 `additional_banks` is ignored: recall banks belong in Hindsight's own settings.
 
@@ -147,12 +149,12 @@ Plain text: board, card id, outcome, title, agent, then the summary or reason (u
 The document id is `kanban:<board>:<card>`. A later record of a card takes the place of the earlier one, so a card that is
 blocked and later completed ends with one current record.
 
-For Hindsight, the server address and key come from the active profile's `hindsight/config.json`, then from `HINDSIGHT_API_URL` and
-`HINDSIGHT_API_KEY`. The modes `cloud` and `local_external` are supported; with `local_embedded` no card records are
+For Hindsight, the server address and key come from the active profile's `hindsight/config.json`, then from
+`HINDSIGHT_API_URL` and `HINDSIGHT_API_KEY`. The modes `cloud` and `local_external` are supported; with `local_embedded` no card records are
 saved. A request may take 5 seconds. A failure logs one warning and never affects the card.
 
 Each saved card leaves a receipt in `<kanban home>/plugin-data/kanban-oikos/receipts/`. After a successful save the
-plugin also saves up to 3 missed cards of the same board.
+plugin also saves up to 3 missed cards of the same board. Cards blocked a second time or by a dependency wait for `sync`.
 
 A card that Hermes itself parks after repeated worker failures is not recorded: Hermes reports no block for it.
 
@@ -180,8 +182,8 @@ HINDSIGHT_URL=http://host:8888 HINDSIGHT_KEY_FILE=~/hindsight.key \
   bank, and that `sync` saves a card that was completed while Hindsight was down.
 - `features` also covers what each command refuses, what a worker's agent may run in its terminal, and how `check`, `sync` and
   a broken mapping behave. It fails when a command, option or tool of the plugin was not used.
-- `systems` gives Holographic, Honcho, mem0, OpenViking and supermemory an agent and two boards each. It checks that agents
-  read and write only their board's bank, that a completed card replaces its blocked record, and that `sync` catches up.
+- `systems` gives Honcho, mem0, OpenViking and supermemory an agent and two boards each. It checks that `check` asks for the
+  steps of INSTALL.md, that agents then read and write only their board's bank, that a completed card replaces its blocked record, and that `sync` catches up.
 - `qc` also reads the records back from the server. It uses only banks named `oikos-qc-<time>-...`: a relay in the container
   refuses every other bank, and the run deletes its banks at the end. The server's model processes about 15 short texts.
 

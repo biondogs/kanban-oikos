@@ -32,6 +32,7 @@ RUN for profile in default quiet reviewer other; do \
 
 COPY plugin.yaml *.py /plugin/
 COPY systems /plugin/systems
+COPY skills /plugin/skills
 RUN cd /plugin && git init -q . && git add -A \
  && git -c user.name=e2e -c user.email=e2e@example.invalid commit -qm plugin \
  && for profile in default quiet reviewer other; do \
@@ -44,7 +45,7 @@ CMD ["python3", "/e2e/e2e.py"]
 # The other memory systems, each with a profile of its name, for systems_e2e.py.
 FROM hindsight AS systems
 COPY test/e2e/stubs /e2e/stubs
-RUN cd /e2e && for system in mem0 honcho openviking supermemory holographic; do \
+RUN cd /e2e && for system in mem0 honcho openviking supermemory; do \
       hermes profile create "$system" --no-skills \
       && hermes -p "$system" plugins install "$system" --no-enable \
       && python3 -c "from stubs.$system import INSTALL; print(INSTALL.replace('{profile_home}', '/root/.hermes/profiles/$system'))" > /tmp/more.sh \

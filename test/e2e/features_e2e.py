@@ -194,7 +194,7 @@ def card_records(target):
 
 
 def a_workers_terminal(target):
-    """Commands that a worker's agent runs. They inherit its board's database under every board name."""
+    """What a worker's agent runs inherits its board's database under every board name, so it must not send cards."""
     server = target.server
     card = create_card("ops", "missed again", "--assignee", "some-person")
     configure_hindsight(target, "default", "http://127.0.0.1:1")
@@ -203,11 +203,13 @@ def a_workers_terminal(target):
     first = len(server.calls)
     worker = work_a_card("ops", "syncs by itself", ("terminal", {"command": "hermes kanban-oikos sync"}),
                          ("terminal", {"command": "hermes kanban-oikos check"}))
-    ids = {(c["bank"], c["body"]["items"][0]["document_id"].rsplit(":", 1)[0]) for c in server.calls[first:]
+    ids = {(c["bank"], c["body"]["items"][0]["document_id"]) for c in server.calls[first:]
            if c in server.saves() and str(c["body"]["items"][0].get("document_id", "")).startswith("kanban:")}
-    check(ids == {("bank-new", "kanban:ops")} and saved(server, card), "sync in a worker's terminal: only its own board's cards, to its own bank", ids)
+    check(ids == {("bank-new", f"kanban:ops:{worker}")}, "sync in a worker's terminal sends nothing, to no board", ids)
     answer = last_request(server, worker)
-    check("ops -> bank-new" in answer and "spare ->" not in answer, "check in a worker's terminal: only its own board", answer[-900:])
+    check(answer.count("cannot run while working a card") == 2, "sync and check in a worker's terminal say why not", answer[-900:])
+    oikos("sync")
+    check([bank for bank, _ in saved(server, card)] == ["bank-new"], "the operator's sync saves the missed card")
 
 
 def age(board, card, seconds):
@@ -308,6 +310,10 @@ def suggestions(target):
 def checks(target):
     text = oikos("check")
     check("MISSING" not in text, "check: all is well", text)
+    report = json.loads(oikos("profile", "--bank", "bank-ops", "--system", "hindsight", profile="quiet"))
+    check(report["bank"] == "found" and not report["problems"], "profile: a profile answers for itself", report)
+    report = json.loads(oikos("profile", "--bank", "bank-ops", "--system", "mem0", profile="quiet"))
+    check(any("cannot be sent to mem0" in p for p in report["problems"]), "profile: and says what it lacks", report)
     oikos("set-board", "lab", "bank-typo")
     oikos("set-board", "ghost", "bank-ops")
     write(SHARED / "boards" / "spare", "rules.md", "y" * 5_000)

@@ -23,12 +23,34 @@ from harness import (
 )
 from stub_server import StubServer
 
-SYSTEMS = ("mem0", "honcho", "openviking", "supermemory", "holographic")
+SYSTEMS = ("mem0", "honcho", "openviking", "supermemory")
+# These need a step by the operator, which `check` asks for: {system: what it says without it}.
+TO_CONNECT = {"mem0": "mem0.json has a user_id", "honcho": "honcho.json has no block"}
 SHARED = ROOT / "plugin-data" / "kanban-oikos"
 
 
 def space_of(system, board):
     return f"space-{system}-{board}"
+
+
+def configure(system, module, url):
+    """The profile's settings, with the step that connects it to its boards."""
+    boards = (tuple(space_of(system, board) for board in ("a", "b")),) if system in TO_CONNECT else ()
+    module.configure(home(system), url, f"own-{system}", *boards)
+
+
+def asked_to_connect(stubs):
+    """Straight from the systems' own setup, `check` names what is still to do."""
+    cards = {}
+    for system in TO_CONNECT:
+        module, stub = stubs[system]
+        module.configure(home(system), stub.url, f"own-{system}")
+        cards[system] = create_card(f"{system}-a", "not yet", "--assignee", system, "--initial-status", "blocked")
+    text = hermes("kanban-oikos", "check", ok=(1,))
+    for system, reason in TO_CONNECT.items():
+        check(f"MISSING  profile {system}: {reason}" in text, f"{system}: check asks for the missing step", text)
+        hermes("kanban", "--board", f"{system}-a", "archive", cards[system])
+        configure(system, *stubs[system][:1], stubs[system][1].url)
 
 
 def set_up(mode, stubs):
@@ -41,10 +63,11 @@ def set_up(mode, stubs):
     hermes("kanban", "init")
     hermes("kanban", "boards", "create", "free")
     for system, (module, stub) in stubs.items():
-        module.configure(home(system), stub.url, f"own-{system}")
+        configure(system, module, stub.url)
         for board in ("a", "b"):
             hermes("kanban", "boards", "create", f"{system}-{board}")
             hermes("kanban-oikos", "set-board", f"{system}-{board}", space_of(system, board), "--system", system)
+    asked_to_connect(stubs)
     hermes("chat", "-q", "hello")
     wait_until_workers_exit()
 
@@ -105,15 +128,14 @@ def replaced_and_caught_up(stubs):
         now = stub.records(space)
         check("Seal K-42" in now.get(key, "") and "gasket" not in now.get(key, ""), f"{system}: completing it replaced that record", now.get(key))
         check(set(now) == {*before, key} and all(now[k] == text for k, text in before.items()), f"{system}: other records stayed as they were")
-        if system != "holographic":  # it has no server that could be down
-            module.configure(home(system), "http://127.0.0.1:1", f"own-{system}")
-            late = create_card(board, "card during an outage", "--assignee", "some-person")
-            hermes("-p", system, "kanban", "--board", board, "complete", late, "--summary", "Done in the dark.")
-            module.configure(home(system), stub.url, f"own-{system}")
-            check(f"kanban:{board}:{late}" not in stub.records(space), f"{system}: no record while the server is down")
-            synced = hermes("-p", system, "kanban-oikos", "sync", "--board", board)
-            check("saved 1, failed 0" in synced and "Done in the dark." in stub.records(space).get(f"kanban:{board}:{late}", ""),
-                  f"{system}: sync saves the missed card", synced)
+        configure(system, module, "http://127.0.0.1:1")
+        late = create_card(board, "card during an outage", "--assignee", "some-person")
+        hermes("-p", system, "kanban", "--board", board, "complete", late, "--summary", "Done in the dark.")
+        configure(system, module, stub.url)
+        check(f"kanban:{board}:{late}" not in stub.records(space), f"{system}: no record while the server is down")
+        synced = hermes("-p", system, "kanban-oikos", "sync", "--board", board)
+        check("saved 1, failed 0" in synced and "Done in the dark." in stub.records(space).get(f"kanban:{board}:{late}", ""),
+              f"{system}: sync saves the missed card", synced)
 
 
 def main():

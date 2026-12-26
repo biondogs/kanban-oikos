@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import Annotated, Literal
 from urllib.parse import unquote
 
-from hermes_sdk import Plugin, ToolError
+from hermes_sdk import Plugin, ToolCall, ToolError
 from pydantic import Field
 
 from . import host
@@ -58,6 +58,7 @@ group = Plugin()
 
 @group.tool(available=in_worker, toolset="kanban_oikos")
 def kanban_suggest_guidance(
+    call: ToolCall,
     kind: Literal["rule", "skill"],
     text: Annotated[str, Field(description="The rule, in one or two sentences; or the whole SKILL.md of the skill, with front "
                                            "matter that holds name and description.")],
@@ -67,7 +68,8 @@ def kanban_suggest_guidance(
     """Suggest a new rule or skill for the kanban board you are working on, when you learned something that every later agent
     on this board should know. The operator decides; until then nothing changes. Do not use it for notes about this one card."""
     try:
-        return {"id": _file_suggestion(kind, text, name, reason), "status": "waiting for the operator"}
+        with host.serving(call.services):
+            return {"id": _file_suggestion(kind, text, name, reason), "status": "waiting for the operator"}
     except GuidanceError as exc:
         return ToolError(str(exc))
     except OSError as exc:

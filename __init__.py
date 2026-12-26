@@ -5,10 +5,10 @@ from __future__ import annotations
 import logging
 import os
 
-from hermes_sdk import HookContext, Plugin, SetupContext, kanban, session
+from hermes_sdk import HookContext, Plugin, SetupContext, ToolCall, kanban, session
 from hermes_sdk.hooks import SessionStarted, TaskBlocked, TaskCompleted
 
-from . import cli, guidance, suggestions, systems
+from . import cli, guidance, host, suggestions, systems
 from .banks import drop_inherited_pins, load_mapping, resolve_bank, warn_once
 from .records import last_receipts, on_card_closed
 
@@ -22,6 +22,7 @@ _unlogged: list[tuple[str, str]] = []
 @plugin.setup
 def start(ctx: SetupContext) -> None:
     """Hermes calls this in a worker before it creates the memory provider."""
+    host.start(ctx.services)
     chosen = _choose_worker_bank()
     _unlogged[:] = [chosen] if chosen else []
     guidance.load()
@@ -30,7 +31,8 @@ def start(ctx: SetupContext) -> None:
 def _choose_worker_bank() -> tuple[str, str] | None:
     """Point this worker's memory session at its board's bank; (board, bank) when there is one.
 
-    Hermes sets HERMES_KANBAN_TASK and HERMES_KANBAN_BOARD in the worker process before plugins load.
+    Hermes sets HERMES_KANBAN_TASK and HERMES_KANBAN_BOARD in the worker process before plugins load. Which memory system the
+    agent uses takes a command to find out, and loading must be quick, so this prepares every system.
     """
     drop_inherited_pins()
     if not os.environ.get("HERMES_KANBAN_TASK"):
@@ -40,56 +42,60 @@ def _choose_worker_bank() -> tuple[str, str] | None:
     if not chosen:
         return None
     bank = chosen["bank"]
-    # The agent uses its profile's memory system, whichever system keeps the board's records.
-    provider = systems.provider()
-    system = systems.get(provider)
-    try:
-        if system:
-            if problem := system.name_problem(bank):
-                raise systems.PinError(problem)
+    for system in map(systems.get, systems.NAMES):
+        if system.name_problem(bank) is None:
             system.pin(bank)
-    except systems.PinError as exc:
-        warn_once(f"the session of this worker does not use the memory of board {board!r}: {exc}")
-        return None
-    return (board, bank) if system else None
+    return board, bank
 
 
 @plugin.on(session.started)
 def log_choice(ctx: HookContext, event: SessionStarted) -> None:
-    if _unlogged:
-        logger.info("kanban-oikos: board %r uses bank %r", *_unlogged.pop())
+    if not _unlogged:
+        return
+    board, bank = _unlogged.pop()
+    with host.serving(ctx.services):
+        system = systems.get(systems.provider())
+        if system is None:
+            return
+        if problem := system.name_problem(bank) or system.problem(bank):
+            warn_once(f"the session of this worker does not use the memory of board {board!r}: {problem}")
+        else:
+            logger.info("kanban-oikos: board %r uses bank %r", board, bank)
 
 
 @plugin.on(kanban.task.completed)
 def card_completed(ctx: HookContext, event: TaskCompleted) -> None:
-    _save(event, "completed", event.summary)
+    _save(ctx, event, "completed", event.summary)
 
 
 @plugin.on(kanban.task.blocked)
 def card_blocked(ctx: HookContext, event: TaskBlocked) -> None:
-    _save(event, "blocked", event.reason)
+    _save(ctx, event, "blocked", event.reason)
 
 
-def _save(event: TaskCompleted | TaskBlocked, outcome: str, text: str | None) -> None:
+def _save(ctx: HookContext, event: TaskCompleted | TaskBlocked, outcome: str, text: str | None) -> None:
     try:
-        on_card_closed(event.board, event.task_id, outcome, event.run_id, text)
+        with host.serving(ctx.services):
+            on_card_closed(event.board, event.task_id, outcome, event.run_id, text)
     except Exception as exc:  # the card is already closed; its text may be in the exception
         logger.warning("kanban-oikos: card %s was not saved (%s)", event.task_id, type(exc).__name__)
 
 
 @plugin.tool(toolset="kanban_oikos")
-def kanban_memory_bank():
+def kanban_memory_bank(call: ToolCall):
     """Show the board -> memory-bank mapping, this session's bank and the last cards saved."""
-    config, system = load_mapping(), systems.get(systems.provider())
-    return {
-        "enabled": config is not None,
-        "default": (config or {}).get("default"),
-        "boards": (config or {}).get("boards", {}),
-        "session_bank": system.session_space() if system else None,
-        "session_notes": system.notes() if system else [],
-        "last_saved": last_receipts(5),
-    }
+    with host.serving(call.services):
+        config, system = load_mapping(), systems.get(systems.provider())
+        return {
+            "enabled": config is not None,
+            "default": (config or {}).get("default"),
+            "boards": (config or {}).get("boards", {}),
+            "session_bank": system.session_space() if system else None,
+            "session_notes": system.notes() if system else [],
+            "last_saved": last_receipts(5),
+        }
 
 
+plugin.skill("connect", "skills/connect/SKILL.md")
 for part in (guidance.group, suggestions.group, cli.group):
     plugin.include(part)
