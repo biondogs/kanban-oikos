@@ -9,6 +9,7 @@
 #   run.sh selftest  the qc run, offline, against a tiny fake server
 #   run.sh qc        end-to-end test against a real Hindsight server, in test banks that it deletes afterwards;
 #                    needs HINDSIGHT_URL and HINDSIGHT_KEY_FILE
+#   run.sh clean     remove the images and the results of all of these
 #
 # Environment: HERMES="1.1.1 latest" (what to test: releases, latest for the newest release, main for what comes next),
 # MODES="true false standalone" (see e2e.py), JOBS (containers at once), IMAGE (name of the image, to test two checkouts
@@ -20,6 +21,13 @@ image=${IMAGE:-kanban-oikos-e2e}
 stage=hindsight
 case $kind in all | systems) image=$image-systems stage=systems ;; esac
 results=$PWD/test/e2e/results
+
+if [ "$kind" = clean ]; then
+  tags=$(docker images --format '{{.Repository}}:{{.Tag}}' --filter "reference=$image" --filter "reference=$image-systems")
+  [ -z "$tags" ] || docker rmi $tags
+  rm -rf "$results"
+  exit
+fi
 
 repository=https://github.com/NousResearch/hermes-agent
 
@@ -54,7 +62,7 @@ case $kind in
   qc) HERMES=${HERMES:-latest}; JOBS=${JOBS:-1}
       : "${HINDSIGHT_URL:?set the address of the Hindsight server}"
       [ -s "${HINDSIGHT_KEY_FILE:?set the file that holds the key}" ] || { echo "no key in $HINDSIGHT_KEY_FILE" >&2; exit 2; } ;;
-  *) sed -n '2,16s/^# \{0,1\}//p' "$0"; exit 2 ;;
+  *) sed -n '2,17s/^# \{0,1\}//p' "$0"; exit 2 ;;
 esac
 
 one() {

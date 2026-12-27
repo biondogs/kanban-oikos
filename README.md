@@ -172,6 +172,7 @@ bash test/e2e/run.sh test   # end-to-end test, offline, against stub servers
 bash test/e2e/run.sh systems   # the same for the other memory systems, with their real Hermes plugins
 HINDSIGHT_URL=http://host:8888 HINDSIGHT_KEY_FILE=~/hindsight.key \
   bash test/e2e/run.sh qc   # the same test against a real Hindsight server
+bash test/e2e/run.sh clean   # remove the images and results
 ```
 
 - It tests Hermes 1.1.1 and the latest release. `HERMES=main` tests the code of the next one. `MODES` and `JOBS` narrow a
