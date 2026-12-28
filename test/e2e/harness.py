@@ -122,7 +122,10 @@ def gateways():
 def configure_hindsight(target, agent, url=None):
     config = home(agent) / "hindsight" / "config.json"
     config.parent.mkdir(exist_ok=True)
-    config.write_text(json.dumps({"mode": "local_external", "api_url": url or target.server.url, "api_key": target.key,
+    env = home(agent) / ".env"
+    kept = [line for line in (env.read_text().splitlines() if env.exists() else []) if not line.startswith("HINDSIGHT_")]
+    env.write_text("\n".join([*kept, f"HINDSIGHT_API_KEY={target.key}", ""]))
+    config.write_text(json.dumps({"mode": "local_external", "api_url": url or target.server.url,
                                   "bank_id": target.own(agent), **AGENTS[agent]}))
 
 

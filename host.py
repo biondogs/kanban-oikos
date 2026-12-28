@@ -75,16 +75,6 @@ def redact(text: str) -> str:
     return _services().redaction.redact(text)
 
 
-def env_file() -> dict[str, str]:
-    """What the profile's own .env sets, without the environment of this process."""
-    try:
-        text = (home() / ".env").read_text(encoding="utf-8-sig")
-    except (OSError, UnicodeDecodeError):
-        return {}
-    found = re.findall(r"^[ \t]*(?:export[ \t]+)?(\w+)[ \t]*=[ \t]*(.*?)[ \t]*$", text, re.MULTILINE)
-    return {name: value.strip("\"'") for name, value in found}
-
-
 # Commands
 
 

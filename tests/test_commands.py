@@ -5,7 +5,7 @@ import unittest
 
 from hermes_cli import kanban_db as kb
 from hermes_cli.kanban_db_connect import connect_closing
-from test_records import RecordCase
+from test_records import KEY, RecordCase
 
 
 class CommandCase(RecordCase):
@@ -66,7 +66,7 @@ class CheckTests(CommandCase):
         (home / "config.yaml").write_text(json.dumps({"plugins": {"enabled": list(enabled)}, "memory": {"provider": provider}}))
         (home / "hindsight").mkdir()
         (home / "hindsight" / "config.json").write_text(json.dumps(
-            {"mode": "local_external", "api_url": self.server.url, "api_key": KEY_OF[name], **hindsight}))
+            {"mode": "local_external", "api_url": self.server.url, **hindsight}))
         return home
 
     def test_everything_in_place(self):
@@ -120,6 +120,7 @@ class CheckTests(CommandCase):
     def test_other_memory_provider_without_hindsight_settings_cannot_save_cards(self):
         home = self.profile("alice", provider="retaindb")
         (home / "hindsight/config.json").unlink()
+        del os.environ["HINDSIGHT_API_KEY"]
         task_id = self.card(assignee="alice")
         code, text = self.run_cli("check")
         self.assertEqual(code, 1)
@@ -157,10 +158,7 @@ class CheckTests(CommandCase):
     def test_output_holds_no_key(self):
         self.profile("alice")
         self.card(assignee="alice")
-        self.assertNotIn(KEY_OF["alice"], self.run_cli("check")[1])
-
-
-KEY_OF = {"alice": "alice-private-key", "bob": "bob-private-key"}
+        self.assertNotIn(KEY, self.run_cli("check")[1])
 
 
 class ToolTests(CommandCase):
@@ -168,7 +166,7 @@ class ToolTests(CommandCase):
         return self.ctx.tool("kanban_memory_bank")
 
     def test_shows_mapping_receipts_and_profile_bank(self):
-        self.configure(mode="local_external", api_url=self.server.url, api_key="private", bank_id="mine")
+        self.configure(mode="local_external", api_url=self.server.url, bank_id="mine")
         ids = [self.card() for _ in range(6)]
         for task_id in ids:
             self.complete(task_id)
@@ -177,7 +175,7 @@ class ToolTests(CommandCase):
         self.assertEqual(out["boards"]["ops"]["bank"], "ops bank/1")
         self.assertEqual(out["session_bank"], "mine")
         self.assertEqual([r["task_id"] for r in out["last_saved"]], ids[:0:-1])
-        self.assertNotIn("private", json.dumps(out))
+        self.assertNotIn(KEY, json.dumps(out))
 
     def test_shows_the_board_bank_in_a_worker(self):
         os.environ.update(HERMES_KANBAN_TASK="t_1", HERMES_KANBAN_BOARD="ops")

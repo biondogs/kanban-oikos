@@ -106,18 +106,14 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def configure(home: Path, url: str, own: str, boards: tuple[str, ...] = ()) -> None:
-    """As the wizard saves a root key by default: in a named ovcli.conf that the profile is linked to.
+    """A root key in the profile's .env and the rest in config.yaml, as INSTALL.md asks.
 
-    A user key, its first choice, cannot be sent to a board's space. Without *boards*, .env also names the account, which
-    INSTALL.md asks to remove.
+    Without *boards*, .env also names the account, which INSTALL.md asks to remove.
     """
     env = home / ".env"
-    kept = [line for line in (env.read_text().splitlines() if env.exists() else []) if not line.startswith("OPENVIKING_ACCOUNT=")]
-    env.write_text("\n".join([*kept, *([] if boards else [f"OPENVIKING_ACCOUNT={own}"]), ""]))
-    path = Path.home() / ".openviking" / f"ovcli.conf.{own}"
-    path.parent.mkdir(exist_ok=True)
-    path.write_text(json.dumps({"url": url, "api_key": KEY, "root_api_key": KEY, "account": own, "user": "default"}))
-    for name, value in {"memory.provider": PROVIDER, "memory.openviking.use_ovcli_config": "true",
-                        "memory.openviking.ovcli_config_path": str(path), "memory.openviking.recall_scope": "peer"}.items():
+    kept = [line for line in (env.read_text().splitlines() if env.exists() else []) if not line.startswith("OPENVIKING_")]
+    env.write_text("\n".join([*kept, f"OPENVIKING_API_KEY={KEY}", *([] if boards else [f"OPENVIKING_ACCOUNT={own}"]), ""]))
+    for name, value in {"memory.provider": PROVIDER, "memory.openviking.endpoint": url, "memory.openviking.account": own,
+                        "memory.openviking.recall_scope": "peer"}.items():
         subprocess.run(["hermes", "config", "set", name, value], env={**os.environ, "HERMES_HOME": str(home)},
                        check=True, capture_output=True, timeout=120)

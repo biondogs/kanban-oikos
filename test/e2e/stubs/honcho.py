@@ -26,9 +26,12 @@ NAME = re.compile(r"[a-zA-Z0-9_-]{1,512}")
 
 
 def configure(home: Path, url: str, own: str, boards: tuple[str, ...] = ()) -> None:
-    """What `hermes honcho setup` writes for a self-hosted server, and the block that INSTALL.md asks for per board."""
+    """A self-hosted server with the key in .env, and the block per board, as INSTALL.md asks."""
+    env = home / ".env"
+    kept = [line for line in (env.read_text().splitlines() if env.exists() else []) if not line.startswith("HONCHO_")]
+    env.write_text("\n".join([*kept, f"HONCHO_API_KEY={KEY}", ""]))
     host = f"hermes_{home.name}" if home.parent.name == "profiles" else "hermes"
-    block = {"schemaVersion": 2, "workspace": own, "baseUrl": url, "apiKey": KEY, "aiPeer": "hermes", "enabled": True,
+    block = {"schemaVersion": 2, "workspace": own, "baseUrl": url, "aiPeer": "hermes", "enabled": True,
              "peerName": "owner"}
     (home / "honcho.json").write_text(json.dumps({"hosts": {
         host: block, **{board: {**block, "workspace": board, "memoryFilesUploaded": "no"} for board in boards}}}))

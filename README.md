@@ -39,12 +39,12 @@ a bank of the same name. Agents of one board share a memory only if they use the
 | `hindsight` | bank | nothing | mode `cloud` or `local_external`; see above |
 | `supermemory` | namespace | setting `memory_scope` to `shared` | records are found by searching, automatic recall does not bring them up |
 | `mem0` | user id | moving `user_id` from `mem0.json` to `.env` | a self-hosted server; no records with Mem0 Cloud or mode `oss` |
-| `openviking` | account | keeping `OPENVIKING_ACCOUNT` out of `.env` | a root key on a `trusted` server, or a `dev` server; not a user's API key or `quick_local`; turns queued while the server is down go to the next session's account |
-| `honcho` | workspace | adding a block per board to `honcho.json` | an API key that is not limited to one workspace; `honcho_search` does not find card records, they reach the agent through what Honcho concludes from them |
+| `openviking` | account | keeping `OPENVIKING_ACCOUNT` out of `.env`, and the key in it | a root key on a `trusted` server, or a `dev` server; not a user's API key, a linked `ovcli.conf` or `quick_local`; turns queued while the server is down go to the next session's account |
+| `honcho` | workspace | adding a block per board to `honcho.json`, and `HONCHO_API_KEY` | one API key for all boards, not limited to one workspace; `honcho_search` does not find card records, they reach the agent through what Honcho concludes from them |
 
 [`INSTALL.md`](INSTALL.md#3-connect-the-memory-system) has the steps. `check` names a step that is missing. Until it is done, the
 agent does not share the board's memory: it keeps its own or, with supermemory, gets a part of the board's for each user. Its
-log says why. The cards are saved all the same.
+log says why. The cards are saved all the same, if the profile has the system's [key](INSTALL.md#keys).
 
 **Any other system**, such as Holographic, cannot be pointed at a board's bank by a plugin. Its agents can work the cards, and
 their cards are saved if the profile also has the settings of the board's system. To give such agents a memory per board, use a
@@ -56,14 +56,15 @@ Hermes profile per board.
   else. For Hindsight that is the address in `hindsight/config.json` or `HINDSIGHT_API_URL`, else
   `api.hindsight.vectorize.io` in cloud mode or `localhost:8888`. A record holds the board, card id, outcome, title, agent,
   summary or reason, and card text. No telemetry.
-- **Credentials:** it uses the key that memory system already has, from the place its own plugin reads: for Hindsight
-  `api_key` in the profile's `hindsight/config.json`, else `HINDSIGHT_API_KEY` through Hermes.
-  The key goes only to that server; it is never stored, logged or shown, and redirects are refused.
+- **Credentials:** it asks Hermes for the key of the board's memory system (`HINDSIGHT_API_KEY`, `HONCHO_API_KEY`, `MEM0_API_KEY`,
+  `OPENVIKING_API_KEY` or `SUPERMEMORY_API_KEY`) and takes it from nowhere else: not from `.env`, a login file or a key in a
+  memory system's settings. The key goes only to that server; it is never stored, logged or shown, and redirects are refused.
 - **Runs Hermes' own command line:** the SDK has no access to kanban boards or `config.yaml`, so the plugin runs `hermes kanban`
   (`boards list`, `list`, `show`), `hermes config get`, `hermes plugins list` and its own `profile` command, each with `--json` or
   JSON output, and only to read. It runs no other program and no shell.
-- **Reads outside its own data:** the memory settings files of the active profile, and its `.env` for the names of settings that
-  stand in the way of a board's bank.
+- **Reads outside its own data:** the active profile's `hindsight/config.json`, `honcho.json`, `mem0.json`, `supermemory.json` and
+  `supermemory/config.json`, for the server's address, the bank and similar settings. If one of them also holds a key, the plugin
+  does not use it.
 - **Writes:** its mapping, receipts, rules, skills and suggestions in `<kanban home>/plugin-data/kanban-oikos/`. In a worker process
   it sets the variables that choose the bank: `HINDSIGHT_BANK_ID`, `MEM0_USER_ID`, `OPENVIKING_ACCOUNT`, `SUPERMEMORY_NAMESPACE` and,
   when `honcho.json` has the board's block, `HERMES_HONCHO_HOST`.
@@ -151,8 +152,8 @@ Plain text: board, card id, outcome, title, agent, then the summary or reason (u
 The document id is `kanban:<board>:<card>`. A later record of a card takes the place of the earlier one, so a card that is
 blocked and later completed ends with one current record.
 
-For Hindsight, the server address and key come from the active profile's `hindsight/config.json`, then from
-`HINDSIGHT_API_URL` and `HINDSIGHT_API_KEY`. The modes `cloud` and `local_external` are supported; with `local_embedded` no card records are
+For Hindsight, the server address comes from the active profile's `hindsight/config.json`, then from `HINDSIGHT_API_URL`, and the
+key from `HINDSIGHT_API_KEY`. The modes `cloud` and `local_external` are supported; with `local_embedded` no card records are
 saved. A request may take 5 seconds. A failure logs one warning and never affects the card.
 
 Each saved card leaves a receipt in `<kanban home>/plugin-data/kanban-oikos/receipts/`. After a successful save the

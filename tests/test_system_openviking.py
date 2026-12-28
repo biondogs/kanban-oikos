@@ -27,10 +27,11 @@ class OpenVikingCase(HermesCase):
             del os.environ[name]
         os.environ.update(line.split("=", 1) for line in _env.splitlines())
 
-    def link(self, _env="", _settings=None, **values):
+    def link(self):
+        """A profile whose key is in an ovcli.conf, as the setup wizard can leave it."""
         path = self.root / "ovcli.conf.mine"
-        path.write_text(json.dumps(values))
-        self.configure(_env, use_ovcli_config=True, ovcli_config_path=str(path), **_settings or {})
+        path.write_text(json.dumps({"url": "http://linked", "api_key": "private-key", "root_api_key": "private-key"}))
+        self.configure(use_ovcli_config=True, ovcli_config_path=str(path))
 
     def connection(self):
         return openviking.connection()
@@ -48,11 +49,9 @@ class PinTests(OpenVikingCase):
         os.environ.update(HERMES_KANBAN_TASK="t_1", HERMES_KANBAN_BOARD="ops")
         self.register()
 
-    def test_pin_wins_over_config_yaml_and_a_linked_ovcli_conf(self):
-        for set_up in (lambda: self.configure(account="own"),
-                       lambda: self.link(api_key="root", root_api_key="root", account="own"),
-                       lambda: self.configure("OPENVIKING_API_KEY=root\n", account="own")):
-            set_up()
+    def test_pin_wins_over_config_yaml(self):
+        for env in ("", "OPENVIKING_API_KEY=root\n"):
+            self.configure(env, account="own")
             self.assertEqual(openviking.session_space(), "own")
             self.worker()
             self.assertEqual(openviking.session_space(), "space-ops")
@@ -63,11 +62,19 @@ class PinTests(OpenVikingCase):
         self.assertIn(reason, found)
         self.assertNotIn("private", found)
 
-    def test_account_in_the_env_file_is_refused_even_when_empty(self):
+    def test_an_account_that_is_already_set_stays_and_is_refused_even_when_empty(self):
         for value in ("private-own", ""):
             with self.subTest(value):
                 self.configure(f"OPENVIKING_ACCOUNT={value}\n")
                 self.assert_refused(".env")
+                self.worker()
+                self.assertEqual(os.environ["OPENVIKING_ACCOUNT"], value)
+                self.assert_refused(".env")
+
+    def test_linked_ovcli_conf_is_refused_and_not_read(self):
+        self.link()
+        self.assert_refused("ovcli.conf")
+        self.assertEqual((self.connection().url, self.connection().key), ("http://127.0.0.1:1933", ""))
 
     def test_quick_local_is_refused(self):
         self.configure(deployment="quick_local", use_ovcli_config=True)
@@ -75,8 +82,6 @@ class PinTests(OpenVikingCase):
 
     def test_user_key_is_refused(self):
         self.configure("OPENVIKING_API_KEY=private-key\n")
-        self.assert_refused("API key")
-        self.link(api_key="private-key", _settings={"account": "own"})
         self.assert_refused("API key")
 
     def test_chat_outside_a_worker_is_untouched(self):
@@ -92,32 +97,14 @@ class ConnectionTests(OpenVikingCase):
         found = self.connection()
         self.assertEqual((found.url, found.key, found.account, found.user), ("http://127.0.0.1:1933", "", "default", "default"))
 
-    def test_environment_then_ovcli_conf_then_config_yaml(self):
+    def test_environment_then_config_yaml(self):
         yaml = {"endpoint": "http://yaml", "account": "yaml", "user": "yaml", "api_key": "never read"}
         self.configure(**yaml)
         found = self.connection()
         self.assertEqual((found.url, found.key, found.account, found.user), ("http://yaml", "", "yaml", "yaml"))
-        linked = {"url": "http://linked/", "root_api_key": "linked", "account_id": "linked", "user": "linked"}
-        self.link(**linked, _settings=yaml)
-        found = self.connection()
-        self.assertEqual((found.url, found.key, found.account, found.user), ("http://linked", "linked", "linked", "linked"))
-        self.link("OPENVIKING_ENDPOINT=localhost\nOPENVIKING_API_KEY=env\nOPENVIKING_ACCOUNT=env\nOPENVIKING_USER=\n", **linked)
+        self.configure("OPENVIKING_ENDPOINT=localhost\nOPENVIKING_API_KEY=env\nOPENVIKING_ACCOUNT=env\nOPENVIKING_USER=\n", **yaml)
         found = self.connection()
         self.assertEqual((found.url, found.key, found.account, found.user), ("http://localhost:1933", "env", "env", "default"))
-
-    def test_ovcli_conf_counts_only_when_linked(self):
-        self.link(url="http://linked")
-        path = json.loads((self.root / "config.yaml").read_text())["memory"]["openviking"]["ovcli_config_path"]
-        self.configure(ovcli_config_path=path)
-        self.assertEqual(self.connection().url, "http://127.0.0.1:1933")
-
-    def test_quick_local_reads_its_own_file_and_no_variable(self):
-        self.configure("OPENVIKING_ENDPOINT=http://env\nOPENVIKING_API_KEY=env\n", deployment="quick_local")
-        (self.root / "openviking").mkdir()
-        (self.root / "openviking" / "ovcli.conf").write_text(json.dumps(
-            {"url": "http://127.0.0.1:1940", "api_key": "managed", "root_api_key": "managed"}))
-        found = self.connection()
-        self.assertEqual((found.url, found.key, found.user_key), ("http://127.0.0.1:1940", "managed", False))
 
     def test_extra_headers_cannot_choose_an_account(self):
         self.configure('OPENVIKING_EXTRA_HEADERS={"X-Gateway": 1, "x-openviking-account": "other"}\n')
@@ -132,7 +119,7 @@ class RecordTests(OpenVikingCase):
         self.addCleanup(self.stub.server.shutdown)
 
     def server(self, url, key=KEY):
-        self.link(url=url, root_api_key=key, account="own", user="me")
+        self.configure(f"OPENVIKING_API_KEY={key}\n", endpoint=url, account="own", user="me")
         return openviking.server()
 
     def test_record_keeps_its_text_and_is_replaced_by_the_next_one(self):
@@ -169,11 +156,13 @@ class RecordTests(OpenVikingCase):
                 double.mode = mode
                 self.assert_fails(server, reason)
 
-    def test_user_key_saves_nothing_and_warns(self):
-        self.link(url=self.stub.url, api_key="private-key")
-        with self.assertLogs(LOGGER, "WARNING") as logs:
-            self.assertIsNone(openviking.server())
-        self.assertNotIn("private-key", logs.output[0])
+    def test_a_profile_without_a_usable_key_saves_nothing_and_warns(self):
+        for set_up in (lambda: self.configure("OPENVIKING_API_KEY=private-key\n", endpoint=self.stub.url), self.link,
+                       lambda: self.configure(deployment="quick_local")):
+            set_up()
+            with self.assertLogs(LOGGER, "WARNING") as logs:
+                self.assertIsNone(openviking.server())
+            self.assertNotIn("private-key", logs.output[0])
 
 
 class NoteTests(OpenVikingCase):

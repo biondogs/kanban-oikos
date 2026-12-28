@@ -112,7 +112,7 @@ class RecordTests(Mem0Case):
     def test_server_down_or_wrong_key(self):
         os.environ["MEM0_API_KEY"] = "very-private-key"
         self.assert_fails(mem0.server())
-        self.configure(host="http://127.0.0.1:1", api_key="very-private-key")
+        self.configure(host="http://127.0.0.1:1")
         self.assert_fails(mem0.server())
 
     def test_bad_answers(self):
@@ -132,8 +132,8 @@ class SettingsTests(Mem0Case):
         self.assertEqual(mem0.server().api, api.Api("http://env", {"X-API-Key": "env-key"}))
         self.configure(host="http://file/", api_key="")
         self.assertEqual(mem0.server().api, api.Api("http://file", {"X-API-Key": "env-key"}))
-        self.configure(host="http://file", api_key="file-key")
-        self.assertEqual(mem0.server().api, api.Api("http://file", {"X-API-Key": "file-key"}))
+        self.configure(host="http://file", api_key="file-key")  # a key in the file is not used
+        self.assertEqual(mem0.server().api, api.Api("http://file", {"X-API-Key": "env-key"}))
 
     def test_server_without_a_key(self):
         self.configure(host="http://file")

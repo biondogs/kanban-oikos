@@ -93,8 +93,8 @@ def _send(api: Api, path: str, payload: dict | None = None, method: str | None =
 
 
 def _connection(block: dict) -> tuple[str, str]:
-    """(key, address), by the honcho plugin's own order."""
-    return (str(block.get("apiKey") or "") or secret("HONCHO_API_KEY"),
+    """(key, address). The key is always the profile's HONCHO_API_KEY; an apiKey in honcho.json is not used."""
+    return (secret("HONCHO_API_KEY"),
             str(block.get("baseUrl") or "") or secret("HONCHO_BASE_URL") or secret("HONCHO_URL") or CLOUD_URL)
 
 
@@ -114,7 +114,7 @@ def server() -> Honcho | None:
     blocks, own = _blocks(), _own()
     key, url = _connection(blocks.get(own) or {})
     if (blocks.get(own) or {}).get("enabled") is False or (not key and url == CLOUD_URL):
-        warn_once("this profile has Honcho turned off, or no key and no server address; card records are not saved")
+        warn_once("this profile has Honcho turned off, or no HONCHO_API_KEY and no server address; card records are not saved")
         return None
     return Honcho(blocks, own)
 
@@ -133,8 +133,10 @@ def problem(workspace: str) -> str | None:
         return f"the block hosts.{workspace} in honcho.json needs \"schemaVersion\": {SCHEMA}"
     if block.get("workspace") != workspace:
         return f"the block hosts.{workspace} in honcho.json needs \"workspace\": \"{workspace}\""
-    if block.get("enabled") is False or _connection(block) == ("", CLOUD_URL):
-        return f"the block hosts.{workspace} in honcho.json is turned off, or has neither apiKey nor baseUrl"
+    if block.get("enabled") is False:
+        return f"the block hosts.{workspace} in honcho.json is turned off"
+    if _connection(block) == ("", CLOUD_URL):
+        return f"the profile has no HONCHO_API_KEY, and the block hosts.{workspace} in honcho.json no baseUrl"
     return None
 
 

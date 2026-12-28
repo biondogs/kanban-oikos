@@ -1,5 +1,5 @@
 name: kanban-oikos
-version: 0.5.0
+version: 0.6.0
 requires_hermes: ">=1.1.1"
 description: Each kanban board's workers use the board's own memory (Hindsight or another memory system), and every finished or blocked card is saved to it
 optional_env:
@@ -17,7 +17,6 @@ optional_env:
   - MEM0_USER_ID
   - OPENVIKING_ACCOUNT
   - OPENVIKING_API_KEY
-  - OPENVIKING_CLI_CONFIG_FILE
   - OPENVIKING_ENDPOINT
   - OPENVIKING_EXTRA_HEADERS
   - OPENVIKING_USER

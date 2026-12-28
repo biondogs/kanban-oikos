@@ -26,7 +26,7 @@ from stub_server import StubServer
 SYSTEMS = ("mem0", "honcho", "openviking", "supermemory")
 # What `check` says without the step of INSTALL.md that connects the system.
 TO_CONNECT = {"mem0": "mem0.json has a user_id", "honcho": "honcho.json has no block",
-              "openviking": "OPENVIKING_ACCOUNT in the profile's .env", "supermemory": "memory_scope user splits"}
+              "openviking": "OPENVIKING_ACCOUNT is set for this profile", "supermemory": "memory_scope user splits"}
 SHARED = ROOT / "plugin-data" / "kanban-oikos"
 
 

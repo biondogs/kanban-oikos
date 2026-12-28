@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.6.0 - 2026-12-28
+
+### Changed
+
+- **Keys come only from Hermes.** The plugin uses the key in the profile's environment settings (`HINDSIGHT_API_KEY`,
+  `HONCHO_API_KEY`, `MEM0_API_KEY`, `OPENVIKING_API_KEY`, `SUPERMEMORY_API_KEY`) and no longer one in a memory system's own file.
+  `hermes memory setup` already puts the Hindsight, mem0 and supermemory keys there. If yours is only in `hindsight/config.json`,
+  `mem0.json` or `honcho.json`, add it to the profile's `.env`: see [INSTALL.md](INSTALL.md#keys).
+- **OpenViking:** a profile linked to an `ovcli.conf`, or with deployment `quick_local`, no longer saves card records. `check` says what
+  to set instead.
+- An `OPENVIKING_ACCOUNT` that is already set is left as it is, and `check` names it. The plugin no longer reads `.env`.
+
 ## 0.5.0 - 2026-12-26
 
 The plugin uses only Hermes' public SDK and command line, and passes `hermes plugins validate --require-sdk`.

@@ -2,13 +2,12 @@
 
 from __future__ import annotations
 
-import json
 from dataclasses import dataclass
 from urllib.parse import quote, urlencode
 
 from .. import host
 from ..api import Api, ServerError, secret
-from ..banks import pin_env, warn_once
+from ..banks import pin_env, read_object, warn_once
 
 BANK_ENV = "HINDSIGHT_BANK_ID"
 
@@ -39,9 +38,9 @@ def server() -> Hindsight | None:
     if mode in ("local", "local_embedded"):
         warn_once("Hindsight mode local_embedded is not supported for card records; none are saved")
         return None
-    key = config.get("api_key") or config.get("apiKey") or secret("HINDSIGHT_API_KEY")
+    key = secret("HINDSIGHT_API_KEY")
     if mode == "cloud" and not key:
-        warn_once("this profile has no Hindsight API key; card records are not saved")
+        warn_once("this profile has no HINDSIGHT_API_KEY; card records are not saved")
         return None
     url = config.get("api_url") or secret("HINDSIGHT_API_URL") or (CLOUD_URL if mode == "cloud" else LOCAL_URL)
     return Hindsight(Api(url.rstrip("/") + "/v1/default/banks", {"Authorization": f"Bearer {key}"} if key else {}))
@@ -61,12 +60,8 @@ def name_problem(bank: str) -> str | None:
 
 
 def profile_config() -> dict:
-    """The active profile's hindsight/config.json, {} when absent or unreadable."""
-    try:
-        config = json.loads((host.home() / "hindsight" / "config.json").read_text(encoding="utf-8-sig"))
-    except (OSError, ValueError):
-        return {}
-    return config if isinstance(config, dict) else {}
+    """The active profile's hindsight/config.json, {} when absent or unreadable. A key in it is not used."""
+    return read_object(host.home() / "hindsight" / "config.json")
 
 
 def session_space() -> str:

@@ -88,7 +88,8 @@ def name_problem(user: str) -> str | None:
 
 
 def _file() -> dict:
-    return {k: v for k, v in read_object(host.home() / "mem0.json").items() if v not in (None, "")}
+    """What mem0.json sets. A key in it is not used."""
+    return {k: v for k, v in read_object(host.home() / "mem0.json").items() if v not in (None, "") and k != "api_key"}
 
 
 def profile_config() -> dict:
@@ -109,6 +110,6 @@ def notes() -> list[str]:
     store = (config.get("oss") or {}).get("vector_store") or {}
     settings = store.get("config") or {}
     if (config["mode"] == "oss" and store.get("provider", "qdrant") == "qdrant"
-            and not any(settings.get(k) for k in ("host", "url", "api_key"))):
+            and not any(settings.get(k) for k in ("host", "url"))):
         return ["mem0's local storage serves one process at a time, so a second worker or a chat goes without memory"]
     return []

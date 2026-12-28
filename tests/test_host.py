@@ -98,12 +98,6 @@ class ProfileTests(unittest.TestCase):
             self.assertEqual(host.active_profile(), "bob")
         self.assertEqual(host.active_profile(), "default")
 
-    def test_env_file(self):
-        host.start(self.services(self.root))
-        self.assertEqual(host.env_file(), {})
-        (self.root / ".env").write_text("# A=1\nB = two words \nexport C='3'\nD=\n")
-        self.assertEqual(host.env_file(), {"B": "two words", "C": "3", "D": ""})
-
 
 if __name__ == "__main__":
     unittest.main()

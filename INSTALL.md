@@ -8,14 +8,14 @@
 
 ## 1. Install it in every profile that works or closes cards
 
-Each profile has its own plugins, so repeat this per profile (`default`, then each named one). Use a `file://` address with
-the absolute path of your checkout. Hermes installs the committed state:
+Each profile has its own plugins, so repeat this per profile (`default`, then each named one):
 
 ```bash
-hermes -p <profile> plugins install file:///absolute/path/to/kanban-oikos --enable
+hermes -p <profile> plugins install biondogs/kanban-oikos --enable
 ```
 
-`./kanban-oikos` does not work: Hermes reads it as a GitHub address.
+To install from a checkout, use a `file://` address with its absolute path; Hermes installs the committed state. `./kanban-oikos`
+does not work: Hermes reads it as a GitHub address.
 
 Add `--force` to replace an installed version. Restart a gateway that was already running, so that it loads the plugin.
 
@@ -37,10 +37,16 @@ add that bank to `recall_additional_banks` in the profile's `hindsight/config.js
 
 ## 3. Connect the memory system
 
-**Hindsight needs nothing here**; go on to step 4. The other systems need one step, in every profile that works the board's cards.
+**Hindsight needs nothing here** if `hermes memory setup` connected it; go on to step 4. The other systems need one step, in every profile that works the board's cards.
 Settings are in the profile's folder: `~/.hermes` for the default profile, `~/.hermes/profiles/<name>` for others.
 
 An agent can do this with you: ask it to read the skill `kanban-oikos:connect`.
+
+### Keys
+
+To save cards the plugin needs the key of the board's memory system in the profile's `.env`. It does not use a key in the
+system's own files. `hermes memory setup` puts these there: `HINDSIGHT_API_KEY`, `MEM0_API_KEY`, `SUPERMEMORY_API_KEY`. If yours is only
+in `hindsight/config.json` or `mem0.json`, add the line yourself. A server that asks for no key needs none.
 
 ### supermemory
 
@@ -57,7 +63,16 @@ MEM0_USER_ID=<the old user_id>
 
 ### OpenViking
 
-The profile needs the root key of a server in `trusted` mode, or a server in `dev` mode. If its `.env` has `OPENVIKING_ACCOUNT`, remove
+The profile needs the root key of a server in `trusted` mode, or a server in `dev` mode. Put the key in the profile's `.env` as
+`OPENVIKING_API_KEY`. If setup linked the profile to an `ovcli.conf`, which this plugin does not read, also run:
+
+```bash
+hermes -p <profile> config set memory.openviking.use_ovcli_config false
+hermes -p <profile> config set memory.openviking.endpoint <the server's address>
+hermes -p <profile> config set memory.openviking.account <the profile's own account>
+```
+
+If its `.env` has `OPENVIKING_ACCOUNT`, remove
 that line and keep the value with:
 
 ```bash
@@ -66,20 +81,20 @@ hermes -p <profile> config set memory.openviking.account <the old value>
 
 ### Honcho
 
-Add a block for each board to `honcho.json`. Copy the profile's own block (`hermes`, or `hermes_<profile>`), name it like the board's
-bank, and change `workspace` and `memoryFilesUploaded`:
+Put the API key in the profile's `.env` as `HONCHO_API_KEY`. Then add a block for each board to `honcho.json`. Copy the profile's own block (`hermes`, or `hermes_<profile>`), name it like the board's
+bank, change `workspace` and `memoryFilesUploaded`, and leave out `apiKey`:
 
 ```json
 {
   "hosts": {
-    "hermes": { "schemaVersion": 2, "workspace": "mine", "apiKey": "...", "peerName": "ana" },
-    "ops-memory": { "schemaVersion": 2, "workspace": "ops-memory", "apiKey": "...", "peerName": "ana", "memoryFilesUploaded": "no" }
+    "hermes": { "schemaVersion": 2, "workspace": "mine", "peerName": "ana" },
+    "ops-memory": { "schemaVersion": 2, "workspace": "ops-memory", "peerName": "ana", "memoryFilesUploaded": "no" }
   }
 }
 ```
 
 - `memoryFilesUploaded` keeps the profile's private `MEMORY.md` out of the board's workspace.
-- Use an API key that is not limited to one workspace. A block that holds a sign-in (OAuth) cannot be copied.
+- All blocks share the one key, so it must not be limited to one workspace. A block that holds a sign-in (OAuth) cannot be copied.
 - Bank names have only letters, digits, `-` and `_`, and do not begin with `hermes`.
 
 ### Holographic and other systems

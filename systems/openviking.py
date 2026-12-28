@@ -5,7 +5,6 @@ from __future__ import annotations
 import json
 import re
 from dataclasses import dataclass, field
-from pathlib import Path
 
 from .. import host
 from ..api import Api, ServerError
@@ -45,46 +44,44 @@ class Connection:
     account: str
     user: str
     headers: dict = field(repr=False)
-    quick_local: bool
-    # The server takes the account from such a key and ignores the one that is asked for.
+    # Without an account beside it the key is a user's: the server takes the account from it and ignores the one asked for.
     user_key: bool
 
 
 def connection() -> Connection:
-    """The environment comes first, then the linked ovcli.conf, then config.yaml."""
+    """The environment comes first, then config.yaml."""
     config = host.setting("memory.openviking")
-    quick_local = config.get("deployment") == "quick_local"
-    linked = _ovcli_conf(config, quick_local)
-
-    def env(name: str) -> str | None:
-        return None if quick_local else _env(f"OPENVIKING_{name}")
-
-    root_key = _text(linked.get("root_api_key"))
-    linked_key = _text(linked.get("api_key")) or root_key
-    key = env("API_KEY")
-    if key is None:  # an empty one is final
-        key = linked_key
 
     def identity(name: str) -> str:
-        value = env(name.upper())
-        if value is None:
-            named = _text(linked.get(name) or linked.get(f"{name}_id")) if linked_key in ("", root_key) else ""
-            value = named or _text(config.get(name))
-        return value
+        value = _env(f"OPENVIKING_{name.upper()}")
+        return _text(config.get(name)) if value is None else value
 
-    account = identity("account")
+    key, account = _env("OPENVIKING_API_KEY") or "", identity("account")
     return Connection(
-        url=_url(env("ENDPOINT") or _text(linked.get("url")) or _text(config.get("endpoint"))),
+        url=_url(_env("OPENVIKING_ENDPOINT") or _text(config.get("endpoint"))),
         key=key,
         account=account or "default",
         user=identity("user") or "default",
-        headers=_extra_headers(env("EXTRA_HEADERS")) or _extra_headers(linked.get("extra_headers")),
-        quick_local=quick_local,
-        user_key=bool(key) and key != root_key and (key == linked_key or not account),
+        headers=_extra_headers(_env("OPENVIKING_EXTRA_HEADERS")),
+        user_key=bool(key) and not account,
     )
 
 
+def _key_elsewhere() -> str | None:
+    """Why the agent's connection is not in the profile's settings. This plugin does not read OpenViking's own key files."""
+    config = host.setting("memory.openviking")
+    if config.get("deployment") == "quick_local":
+        return "deployment quick_local always uses the account and key of its own server"
+    if config.get("use_ovcli_config"):
+        return ("the profile takes its OpenViking key from an ovcli.conf, which this plugin does not read; set "
+                "memory.openviking.use_ovcli_config to false, memory.openviking.endpoint, and OPENVIKING_API_KEY")
+    return None
+
+
 def server() -> OpenViking | None:
+    if reason := _key_elsewhere():
+        warn_once(f"{reason}; card records are not saved")
+        return None
     found = connection()
     if found.user_key:
         warn_once("this profile's OpenViking API key belongs to one account; card records are not saved")
@@ -93,20 +90,22 @@ def server() -> OpenViking | None:
 
 
 def pin(account: str) -> None:
-    """OpenViking prefers this variable over a linked ovcli.conf and config.yaml, but not over the profile's .env."""
-    pin_env(ACCOUNT_ENV, account)
+    """OpenViking prefers this variable over config.yaml, but the profile's .env over both.
+
+    So an account that is already set stays, and problem() finds it.
+    """
+    if _env(ACCOUNT_ENV) is None:
+        pin_env(ACCOUNT_ENV, account)
 
 
 def problem(account: str) -> str | None:
     """Why the variable would not choose the account of this profile's sessions."""
-    settings = connection()
-    if settings.quick_local:
-        return "deployment quick_local always uses the account of its own server"
-    # What the plugin itself reads before the process environment.
-    if ACCOUNT_ENV in host.env_file():
-        return (f"{ACCOUNT_ENV} in the profile's .env takes precedence over the board's bank; "
-                "move it to memory.openviking.account in config.yaml")
-    if settings.user_key:
+    if reason := _key_elsewhere():
+        return reason
+    if _env(ACCOUNT_ENV) not in (None, account):
+        return (f"{ACCOUNT_ENV} is set for this profile and takes precedence over the board's bank; "
+                "move it from .env to memory.openviking.account in config.yaml")
+    if connection().user_key:
         return "the profile's OpenViking API key belongs to one account; choosing another needs a root key"
     return None
 
@@ -126,21 +125,6 @@ def name_problem(account: str) -> str | None:
     if re.fullmatch(r"(?!_)[A-Za-z0-9_.@-]+", account) and account.count("@") < 2:
         return None
     return "an OpenViking account name holds only letters, digits, '_', '-', '.' and one '@', and does not start with '_'"
-
-
-def _ovcli_conf(config: dict, quick_local: bool) -> dict:
-    """The ovcli.conf this profile is linked to, {} when there is none or it is unreadable."""
-    if quick_local:
-        path = host.home() / "openviking" / "ovcli.conf"
-    elif config.get("use_ovcli_config"):
-        path = Path(_env("OPENVIKING_CLI_CONFIG_FILE") or config.get("ovcli_config_path") or "~/.openviking/ovcli.conf")
-    else:
-        return {}
-    try:
-        found = json.loads(path.expanduser().read_text(encoding="utf-8-sig"))
-    except (OSError, ValueError):
-        return {}
-    return found if isinstance(found, dict) else {}
 
 
 def _env(name: str) -> str | None:

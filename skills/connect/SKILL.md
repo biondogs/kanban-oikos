@@ -26,34 +26,38 @@ does that. Use `kanban_suggest_guidance` when you learned something that every l
 Ask before you edit a settings file, keep a copy of it, and never print a key. Settings are in the profile's folder:
 `~/.hermes` for the default profile, `~/.hermes/profiles/<name>` for others.
 
+The key of the memory system must be in the profile's `.env` (`HINDSIGHT_API_KEY`, `HONCHO_API_KEY`, `MEM0_API_KEY`,
+`OPENVIKING_API_KEY`, `SUPERMEMORY_API_KEY`); one that is only in the system's own file is not used. Ask the person to put it there.
+
 | System | Step for each profile |
 |---|---|
 | Hindsight | none; mode `cloud` or `local_external` |
 | supermemory | set `memory_scope` to `shared` |
 | mem0 | self-hosted only; move `user_id` out of `mem0.json` |
-| OpenViking | keep `OPENVIKING_ACCOUNT` out of `.env`; needs a root key, or a server in `dev` mode |
-| Honcho | add a block for each board to `honcho.json` |
+| OpenViking | keep `OPENVIKING_ACCOUNT` out of `.env`; needs a root key as `OPENVIKING_API_KEY`, or a server in `dev` mode |
+| Honcho | `HONCHO_API_KEY` in `.env`; add a block for each board to `honcho.json` |
 
 **mem0.** Setup writes a `user_id` to `mem0.json`, and it beats the board's bank. Remove that line, and keep the profile's own
 memory by putting `MEM0_USER_ID=<the old user_id>` in the profile's `.env`.
 
 **OpenViking.** If `.env` has `OPENVIKING_ACCOUNT`, remove it and run
-`hermes -p <profile> config set memory.openviking.account <the old value>`.
+`hermes -p <profile> config set memory.openviking.account <the old value>`. If the profile is linked to an `ovcli.conf`, set
+`memory.openviking.use_ovcli_config` to `false`, and `memory.openviking.endpoint` and `memory.openviking.account` to its values.
 
 **Honcho.** In `honcho.json`, copy the profile's own block (`hosts.hermes`, or `hosts.hermes_<profile>`) to a new one that is
-named like the board's bank, and change two settings:
+named like the board's bank, change two settings and leave out `apiKey`:
 
 ```json
 {
   "hosts": {
-    "hermes": { "schemaVersion": 2, "workspace": "mine", "apiKey": "...", "peerName": "ana" },
-    "ops-memory": { "schemaVersion": 2, "workspace": "ops-memory", "apiKey": "...", "peerName": "ana", "memoryFilesUploaded": "no" }
+    "hermes": { "schemaVersion": 2, "workspace": "mine", "peerName": "ana" },
+    "ops-memory": { "schemaVersion": 2, "workspace": "ops-memory", "peerName": "ana", "memoryFilesUploaded": "no" }
   }
 }
 ```
 
-`memoryFilesUploaded` keeps the profile's private `MEMORY.md` out of the board's workspace. The key must be an API key that is
-not limited to one workspace. Do not copy a block that holds a sign-in (OAuth): two blocks cannot share one.
+`memoryFilesUploaded` keeps the profile's private `MEMORY.md` out of the board's workspace. All blocks share `HONCHO_API_KEY`, so it must not
+be limited to one workspace. Do not copy a block that holds a sign-in (OAuth): two blocks cannot share one.
 
 ## Any other memory system
 

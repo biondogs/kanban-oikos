@@ -21,6 +21,7 @@ class HonchoCase(HermesCase):
         super().setUp()
         for name in [n for n in os.environ if n.startswith("HONCHO_")]:
             del os.environ[name]
+        os.environ["HONCHO_API_KEY"] = KEY
         self.use_provider("honcho")
 
     def settings(self, _boards=None, **block):
@@ -29,7 +30,7 @@ class HonchoCase(HermesCase):
 
 
 def board_block(**changes):
-    return {"schemaVersion": 2, "workspace": "board", "apiKey": KEY, "memoryFilesUploaded": "no", **changes}
+    return {"schemaVersion": 2, "workspace": "board", "memoryFilesUploaded": "no", **changes}
 
 
 class PinTests(HonchoCase):
@@ -43,7 +44,7 @@ class PinTests(HonchoCase):
         return self.register()
 
     def test_a_worker_gets_the_block_of_its_board(self):
-        self.settings(_boards={"board": board_block()}, apiKey=KEY, workspace="own")
+        self.settings(_boards={"board": board_block()}, workspace="own")
         self.assertEqual(honcho.session_space(), "own")
         ctx = self.worker()
         self.assertEqual((os.environ["HERMES_HONCHO_HOST"], honcho.session_space()), ("board", "board"))
@@ -54,11 +55,10 @@ class PinTests(HonchoCase):
     def test_without_a_usable_block_the_agent_keeps_its_own_memory_and_the_reason_is_logged(self):
         for reason, boards in {"no block hosts.board": {}, '"schemaVersion": 2': {"board": board_block(schemaVersion=1)},
                                '"workspace": "board"': {"board": board_block(workspace="else")},
-                               "neither apiKey nor baseUrl": {"board": board_block(apiKey="")},
                                "turned off": {"board": board_block(enabled=False)}}.items():
             with self.subTest(reason):
                 banks._warned.clear()
-                self.settings(_boards=boards, apiKey=KEY)
+                self.settings(_boards=boards)
                 self.assertIn(reason, honcho.problem("board"))
                 ctx = self.worker()
                 self.assertNotIn("HERMES_HONCHO_HOST", os.environ)
@@ -66,15 +66,24 @@ class PinTests(HonchoCase):
                     ctx.fire("on_session_start")
                 self.assertIn(reason, logs.output[0])
 
+    def test_a_key_in_honcho_json_is_not_used(self):
+        del os.environ["HONCHO_API_KEY"]
+        self.settings(_boards={"board": board_block(apiKey="from-file")}, apiKey="from-file")
+        self.assertIn("no HONCHO_API_KEY", honcho.problem("board"))
+        self.assertIsNone(honcho.server())
+        self.settings(_boards={"board": board_block(apiKey="from-file", baseUrl="http://board")})
+        self.assertIsNone(honcho.problem("board"))
+        self.assertEqual(honcho.Honcho(honcho._blocks(), "hermes")._api("board").headers, {})
+
     def test_a_chat_is_untouched(self):
-        self.settings(_boards={"board": board_block()}, apiKey=KEY)
+        self.settings(_boards={"board": board_block()})
         self.register()
         self.assertNotIn("HERMES_HONCHO_HOST", os.environ)
 
     def test_upload_of_private_notes_to_a_board_is_noted(self):
-        self.settings(_boards={"board": board_block()}, apiKey=KEY)
+        self.settings(_boards={"board": board_block()})
         self.assertEqual(honcho.notes(), [])
-        self.settings(_boards={"board": board_block(memoryFilesUploaded=None)}, apiKey=KEY)
+        self.settings(_boards={"board": board_block(memoryFilesUploaded=None)})
         self.assertRegex(honcho.notes()[0], r"MEMORY\.md .*hosts\.board")
 
 
@@ -155,7 +164,7 @@ class FailureTests(HonchoCase):
         return f"http://127.0.0.1:{server.server_address[1]}"
 
     def assert_fails(self, url, *calls):
-        self.settings(apiKey=KEY, baseUrl=url)
+        self.settings(baseUrl=url)
         for name, *args in calls:
             with self.subTest(name), self.assertRaises(api.ServerError) as caught:
                 getattr(honcho.server(), name)("board", *args)
@@ -185,16 +194,16 @@ class SettingsTests(HonchoCase):
         return used.url.removesuffix("/v3/workspaces"), used.headers.get("Authorization"), server._peer(workspace)
 
     def test_records_use_the_board_s_block_and_without_one_the_profile_s(self):
-        own = {"apiKey": KEY, "baseUrl": "http://own/v3/", "peerName": "Jo Ann"}
+        own = {"baseUrl": "http://own/v3/", "peerName": "Jo Ann"}
         self.settings(**own)
         self.assertEqual(self.found(), ("http://own", f"Bearer {KEY}", "Jo-Ann"))
-        self.settings(_boards={"board": board_block(apiKey="other", baseUrl="http://board", peerName="Al")}, **own)
-        self.assertEqual(self.found(), ("http://board", "Bearer other", "Al"))
+        self.settings(_boards={"board": board_block(baseUrl="http://board", peerName="Al")}, **own)
+        self.assertEqual(self.found(), ("http://board", f"Bearer {KEY}", "Al"))
         self.assertEqual(self.found("elsewhere")[0], "http://own")
 
     def test_named_profile_has_a_block_of_its_name(self):
         home = self.use_profile("al.ice")
-        (home / "honcho.json").write_text(json.dumps({"hosts": {"hermes_al_ice": {"apiKey": KEY, "baseUrl": "http://alice"}}}))
+        (home / "honcho.json").write_text(json.dumps({"hosts": {"hermes_al_ice": {"baseUrl": "http://alice"}}}))
         self.register()
         self.assertEqual(self.found()[0], "http://alice")
 
@@ -205,8 +214,9 @@ class SettingsTests(HonchoCase):
         self.assertEqual(self.found()[0], "http://env")
 
     def test_a_profile_that_cannot_use_honcho_saves_nothing_and_warns(self):
-        for block in ({}, {"apiKey": KEY, "enabled": False}):
+        for key, block in (("", {}), (KEY, {"enabled": False})):
             with self.subTest(block):
+                os.environ["HONCHO_API_KEY"] = key
                 self.settings(**block)
                 banks._warned.clear()
                 with self.assertLogs(LOGGER, "WARNING"):

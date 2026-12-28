@@ -25,7 +25,8 @@ class RecordCase(HermesCase):
         self.addCleanup(self.server.server_close)
         self.addCleanup(self.server.shutdown)
         self.addCleanup(self.server.release.set)
-        self.configure(mode="local_external", api_url=self.server.url, api_key=KEY)
+        os.environ["HINDSIGHT_API_KEY"] = KEY
+        self.configure(mode="local_external", api_url=self.server.url)
         create_board("ops")
         create_board("free")
         self.write_mapping({"ops": {"bank": "ops bank/1", "mapped_at": 1}})
@@ -171,8 +172,15 @@ class ConnectionTests(RecordCase):
         self.complete(self.card())
         self.assertEqual(self.server.saves()[0]["auth"], "Bearer from-env")
 
+    def test_a_key_in_hindsight_s_file_is_not_used(self):
+        for name in ("api_key", "apiKey"):
+            self.configure(mode="local_external", api_url=self.server.url, **{name: "from-file"})
+            self.complete(self.card())
+        self.assertEqual([c["auth"] for c in self.server.saves()], [f"Bearer {KEY}"] * 2)
+
     def test_cloud_without_a_key_sends_nothing(self):
-        self.configure(mode="cloud", api_url=self.server.url)
+        del os.environ["HINDSIGHT_API_KEY"]
+        self.configure(mode="cloud", api_url=self.server.url, api_key="from-file")
         with self.assertLogs(LOGGER, "WARNING"):
             self.complete(self.card())
         self.assertEqual(self.server.saves(), [])
@@ -205,7 +213,7 @@ class FailureTests(RecordCase):
             self.assert_card_unaffected()
 
     def test_server_down(self):
-        self.configure(mode="local_external", api_url="http://127.0.0.1:1", api_key=KEY)
+        self.configure(mode="local_external", api_url="http://127.0.0.1:1")
         self.assert_card_unaffected()
 
     def test_timeout(self):
@@ -230,7 +238,7 @@ class FailureTests(RecordCase):
         self.assert_card_unaffected()
 
     def test_unusable_url(self):
-        self.configure(mode="local_external", api_url="file:///etc/passwd", api_key=KEY)
+        self.configure(mode="local_external", api_url="file:///etc/passwd")
         self.assert_card_unaffected()
 
     def test_receipt_that_cannot_be_written(self):
