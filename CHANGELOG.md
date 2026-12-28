@@ -10,6 +10,8 @@
   `mem0.json` or `honcho.json`, add it to the profile's `.env`: see [INSTALL.md](INSTALL.md#keys).
 - **OpenViking:** a profile linked to an `ovcli.conf`, or with deployment `quick_local`, no longer saves card records. `check` says what
   to set instead.
+- `check` asks every profile with that profile's own settings. The key of the profile that ran it could stand in for a missing one, so
+  `check` said `ok` for a profile that could not save its cards.
 - An `OPENVIKING_ACCOUNT` that is already set is left as it is, and `check` names it. The plugin no longer reads `.env`.
 
 ## 0.5.0 - 2026-12-26

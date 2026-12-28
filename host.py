@@ -19,6 +19,8 @@ from typing import Any
 from hermes_sdk import Services
 
 TIMEOUT = 30.0
+# The memory systems' settings, which Hermes puts in this process from the .env of one profile.
+MEMORY_SETTING = re.compile(r"(HINDSIGHT|HONCHO|MEM0|OPENVIKING|SUPERMEMORY)_|HERMES_HONCHO_HOST$")
 
 # One gateway process can serve several profiles, so each call brings the services of its own.
 _serving: ContextVar[Services | None] = ContextVar("kanban_oikos_services", default=None)
@@ -79,12 +81,16 @@ def redact(text: str) -> str:
 
 
 def hermes(*args: str, profile: str | None = None) -> Any:
-    """What a `hermes` command prints as a JSON object or list."""
+    """What a `hermes` command prints as a JSON object or list.
+
+    It starts without this process's memory settings, or a profile that lacks a key would answer, and send, with ours.
+    """
     program = shutil.which("hermes")
     if program is None:
         raise HermesError("the hermes command is not on the PATH")
+    env = {name: value for name, value in os.environ.items() if not MEMORY_SETTING.match(name)}
     try:
-        done = subprocess.run([program, "-p", profile or active_profile(), *args], capture_output=True, text=True,
+        done = subprocess.run([program, "-p", profile or active_profile(), *args], env=env, capture_output=True, text=True,
                               encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL, timeout=TIMEOUT, check=False)
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise HermesError(f"hermes {args[0]}: {type(exc).__name__}") from None

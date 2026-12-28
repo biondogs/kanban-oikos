@@ -330,6 +330,15 @@ def checks(target):
     configure_hindsight(target, "default")
     oikos("check")
 
+    # Mode cloud needs a key. The one of the profile that runs `check` must not stand in for it.
+    env, settings = home("quiet") / ".env", home("quiet") / "hindsight" / "config.json"
+    env.write_text("\n".join(line for line in env.read_text().splitlines() if not line.startswith("HINDSIGHT_")) + "\n")
+    settings.write_text(json.dumps({**json.loads(settings.read_text()), "mode": "cloud"}))
+    text = oikos("check", code=1)
+    check(re.search(r"MISSING +profile quiet: card records cannot be sent", text), "check: finds the profile without a key", text)
+    configure_hindsight(target, "quiet")
+    oikos("check")
+
     first = len(target.server.prompts)
     hermes("chat", "-q", "hello")
     wait_until_workers_exit()

@@ -8,7 +8,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from support import LocalServices
+from support import ROOT, LocalServices
 from support import hermes_host as host
 
 
@@ -35,6 +35,17 @@ class CommandTests(unittest.TestCase):
         self.program("print(json.dumps(sys.argv[1:], indent=2))")
         self.assertEqual(host.hermes("kanban", "list"), ["-p", "alice", "kanban", "list"])
         self.assertEqual(host.hermes("kanban", profile="default"), ["-p", "default", "kanban"])
+
+    def test_memory_settings_of_this_profile_stay_here(self):
+        """Every setting that plugin.yaml lists, since they are what the plugin can ask for."""
+        manifest = (ROOT / "plugin.yaml").read_text().split("optional_env:")[1].split("provides_tools:")[0]
+        names = [line.removeprefix("  - ") for line in manifest.strip("\n").splitlines()]
+        self.assertIn("HINDSIGHT_API_KEY", names)
+        os.environ.update(dict.fromkeys(names, "ours"), HERMES_KANBAN_HOME="/kept")
+        self.program("import os; print(json.dumps(dict(os.environ)))")
+        env = host.hermes("x", profile="default")
+        self.assertEqual([name for name in names if name in env], [])
+        self.assertEqual(env["HERMES_KANBAN_HOME"], "/kept")
 
     def test_lines_of_other_plugins_before_the_answer(self):
         self.program('print("[otel] ready\\n{oops\\nhello"); print(json.dumps({"a": [1]}, indent=2)); print("bye")')
