@@ -61,7 +61,8 @@ Hermes profile per board.
   memory system's settings. The key goes only to that server; it is never stored, logged or shown, and redirects are refused.
 - **Runs Hermes' own command line:** the SDK has no access to kanban boards or `config.yaml`, so the plugin runs `hermes kanban`
   (`boards list`, `list`, `show`), `hermes config get`, `hermes plugins list` and its own `profile` command, each with `--json` or
-  JSON output, and only to read. It runs no other program and no shell.
+  JSON output, and only to read. These commands get a short, fixed list of environment variables (`PASSED_ON` in
+  `host.py`), with no key or setting of the profile that runs them, and load their own profile's. It runs no other program and no shell.
 - **Reads outside its own data:** the active profile's `hindsight/config.json`, `honcho.json`, `mem0.json`, `supermemory.json` and
   `supermemory/config.json`, for the server's address, the bank and similar settings. If one of them also holds a key, the plugin
   does not use it.

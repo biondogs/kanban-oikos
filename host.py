@@ -19,8 +19,21 @@ from typing import Any
 from hermes_sdk import Services
 
 TIMEOUT = 30.0
-# The memory systems' settings, which Hermes puts in this process from the .env of one profile.
-MEMORY_SETTING = re.compile(r"(HINDSIGHT|HONCHO|MEM0|OPENVIKING|SUPERMEMORY)_|HERMES_HONCHO_HOST$")
+# All that a `hermes` command gets from this process, whose environment holds the .env of one profile. The command loads the
+# settings of its own profile.
+PASSED_ON = (
+    # The machine
+    "PATH", "HOME", "TZ", "LANG", "LC_ALL", "LC_CTYPE", "SSL_CERT_FILE", "SSL_CERT_DIR",
+    "SYSTEMROOT", "COMSPEC", "PATHEXT", "USERPROFILE", "APPDATA", "LOCALAPPDATA",
+    # The last one tells Hermes that the others are a profile's own folder, which it then replaces with the command's
+    "TMPDIR", "TEMP", "TMP", "HERMES_SCRATCH_DIR",
+    # Where Hermes and its boards are, and what the administrator decided
+    "HERMES_HOME", "HERMES_REAL_HOME", "HERMES_RUNTIME_DIR", "HERMES_INSTALL_STATE_DIR", "HERMES_CONTAINER", "HERMES_KANBAN_HOME",
+    "HERMES_MANAGED", "HERMES_MANAGED_DIR", "HERMES_DISABLE_LAZY_INSTALLS",
+    "HERMES_CONFIG_BACKEND", "HERMES_CONFIG_REMOTE_URL", "HERMES_CONFIG_INSTANCE_ID",
+    # What keeps a worker, and all that it starts, to its own board
+    "HERMES_KANBAN_DB", "HERMES_KANBAN_BOARD", "HERMES_KANBAN_TASK", "HERMES_DELEGATED_CHILD_CONTEXT",
+)
 
 # One gateway process can serve several profiles, so each call brings the services of its own.
 _serving: ContextVar[Services | None] = ContextVar("kanban_oikos_services", default=None)
@@ -81,14 +94,11 @@ def redact(text: str) -> str:
 
 
 def hermes(*args: str, profile: str | None = None) -> Any:
-    """What a `hermes` command prints as a JSON object or list.
-
-    It starts without this process's memory settings, or a profile that lacks a key would answer, and send, with ours.
-    """
+    """What a `hermes` command prints as a JSON object or list."""
     program = shutil.which("hermes")
     if program is None:
         raise HermesError("the hermes command is not on the PATH")
-    env = {name: value for name, value in os.environ.items() if not MEMORY_SETTING.match(name)}
+    env = {name: os.environ[name] for name in PASSED_ON if name in os.environ}
     try:
         done = subprocess.run([program, "-p", profile or active_profile(), *args], env=env, capture_output=True, text=True,
                               encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL, timeout=TIMEOUT, check=False)

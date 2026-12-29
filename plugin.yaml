@@ -1,5 +1,5 @@
 name: kanban-oikos
-version: 0.6.0
+version: 0.6.1
 requires_hermes: ">=1.1.1"
 description: Each kanban board's workers use the board's own memory (Hindsight or another memory system), and every finished or blocked card is saved to it
 optional_env:

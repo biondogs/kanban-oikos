@@ -36,16 +36,21 @@ class CommandTests(unittest.TestCase):
         self.assertEqual(host.hermes("kanban", "list"), ["-p", "alice", "kanban", "list"])
         self.assertEqual(host.hermes("kanban", profile="default"), ["-p", "default", "kanban"])
 
-    def test_memory_settings_of_this_profile_stay_here(self):
-        """Every setting that plugin.yaml lists, since they are what the plugin can ask for."""
+    def test_a_command_gets_only_what_is_listed(self):
+        """Another profile must not run with this one's settings, whatever they are called."""
         manifest = (ROOT / "plugin.yaml").read_text().split("optional_env:")[1].split("provides_tools:")[0]
-        names = [line.removeprefix("  - ") for line in manifest.strip("\n").splitlines()]
-        self.assertIn("HINDSIGHT_API_KEY", names)
-        os.environ.update(dict.fromkeys(names, "ours"), HERMES_KANBAN_HOME="/kept")
+        private = [line.removeprefix("  - ") for line in manifest.strip("\n").splitlines()]
+        self.assertIn("HINDSIGHT_API_KEY", private)
+        private += ["ANTHROPIC_API_KEY", "DISCORD_BOT_TOKEN", "GATEWAY_ALLOW_ALL_USERS", "HTTPS_PROXY", "HERMES_PROFILE",
+                    "HERMES_KANBAN_CLAIM_LOCK", "KANBAN_OIKOS_PINNED", "ANYTHING_ELSE"]
+        # Without these a worker's command could read other boards, or work in this profile's temporary folder.
+        kept = ["HERMES_KANBAN_HOME", "HERMES_KANBAN_DB", "HERMES_KANBAN_BOARD", "HERMES_KANBAN_TASK",
+                "HERMES_DELEGATED_CHILD_CONTEXT", "TMPDIR", "HERMES_SCRATCH_DIR"]
+        os.environ.update(dict.fromkeys([*private, *kept], "ours"))
         self.program("import os; print(json.dumps(dict(os.environ)))")
         env = host.hermes("x", profile="default")
-        self.assertEqual([name for name in names if name in env], [])
-        self.assertEqual(env["HERMES_KANBAN_HOME"], "/kept")
+        self.assertEqual([name for name in private if name in env], [])
+        self.assertEqual([name for name in kept if env.get(name) != "ours"], [])
 
     def test_lines_of_other_plugins_before_the_answer(self):
         self.program('print("[otel] ready\\n{oops\\nhello"); print(json.dumps({"a": [1]}, indent=2)); print("bye")')
