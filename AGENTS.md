@@ -1,5 +1,7 @@
 # Working on Kanban-Oikos
 
+The state of the project, open work and past findings are in [docs/HANDOFF.md](docs/HANDOFF.md). Keep it current.
+
 - The plugin may import only `hermes_sdk`. Everything else it needs from Hermes goes through `hermes` commands that print JSON, in
   `host.py`. `hermes plugins validate --require-sdk <folder>` must pass; the folder must be named `kanban-oikos`.
 - Keys come only from `host.secret`, by names that `plugin.yaml` lists. Never read `.env`, a login file, or a key in another

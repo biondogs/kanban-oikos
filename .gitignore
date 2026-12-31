@@ -1,3 +1,4 @@
 __pycache__/
 *.pyc
 test/e2e/results/
+/private/
