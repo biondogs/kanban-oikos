@@ -7,6 +7,7 @@
 - The `hermes` commands that the plugin runs get only the settings listed in `host.py`: the machine's basics, where Hermes and its
   boards are, and what keeps a worker to its board. Before, they got everything except the memory settings, so a command for
   another profile also ran with this profile's model keys and bot tokens. Each profile now loads its own.
+- A command for another profile uses that profile's temporary folder, no longer the one of the profile that runs it.
 
 ## 0.6.0 - 2026-12-28
 
